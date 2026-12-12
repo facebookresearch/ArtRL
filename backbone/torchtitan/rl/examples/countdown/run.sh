@@ -12,14 +12,14 @@
 #
 # fixed: the trainer alone, on a mix that never changes.
 # artrl: the trainer plus author.py rewriting ROOT's mix while it trains.
-# Environment: PY (default: the countdown conda env's python), CD_* knobs from
+# Environment: PY (default: python on PATH; point it at the env setup_env.sh built), CD_* knobs from
 # config_registry.py. Logs: ROOT/logs/{trainer,author}.log.
 set -euo pipefail
 ROOT=$1
 ARM=$2
 shift 2
 cd "$(dirname "$0")/../../../../.."
-PY=${PY:-/data/yichuan_wang/envs/artrl-countdown/bin/python}
+PY=${PY:-python}
 export PYTHONPATH="$PWD:$PWD/backbone/torchtitan/core${PYTHONPATH:+:$PYTHONPATH}"
 export CD_ROOT=$ROOT
 export VLLM_USE_FLASHINFER_SAMPLER=${VLLM_USE_FLASHINFER_SAMPLER:-0}

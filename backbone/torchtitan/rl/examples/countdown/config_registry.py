@@ -17,6 +17,8 @@ Both arms run this one config on their own experiment root (``CD_ROOT``, built b
 the root's mix while the run trains. Knobs, from the environment:
 
 - ``CD_ROOT`` (required): experiment root.
+- ``CD_MODEL`` (required): local Qwen3-0.6B HF checkpoint directory
+  (``hf download Qwen/Qwen3-0.6B --local-dir DIR``).
 - ``CD_STEPS`` (default 600), ``CD_PROMPTS`` (64), ``CD_LR`` (2e-2), ``CD_SEED`` (0).
 - ``CD_VAL_INTERVAL`` (25), ``CD_VAL_K`` (4 samples per validation problem).
 - ``CD_GEN_MEM`` (0.25): fraction of the GPU vLLM may take (shared boxes).
@@ -80,6 +82,13 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
 
 
+def _require(name: str) -> str:
+    value = os.environ.get(name, "")
+    if not value:
+        raise ValueError(f"{name} is required (see this module's docstring)")
+    return value
+
+
 def rl_countdown_qwen3_0_6b() -> Controller.Config:
     """Countdown on the mix under ``CD_ROOT``; the same config for both arms."""
     root = _env("CD_ROOT", "")
@@ -98,7 +107,7 @@ def rl_countdown_qwen3_0_6b() -> Controller.Config:
         model_spec=model_registry(
             "0.6B", attn_backend="varlen", converters=[LMHeadCastConverter.Config()]
         ),
-        hf_assets_path=_env("CD_MODEL", "/data/yichuan_wang/countdown/Qwen3-0.6B"),
+        hf_assets_path=_require("CD_MODEL"),
         dump_folder=str(root_path / "trainer"),
         async_loop=AsyncLoopConfig(
             num_training_steps=steps,
