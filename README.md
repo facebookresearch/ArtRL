@@ -113,32 +113,23 @@ bash examples/math_tinker_free/run.sh --steps 50
 
 Print accuracy, mixed-group counts, and rewrite stats anytime with `python -m examples.math_tinker_free.report exp/math-artrl`. For offline `--dry-run` checks, the Fixed-task RL comparison (`run_comparison.sh`), and full results, see [`examples/math_tinker_free/README.md`](examples/math_tinker_free/README.md). For terminal-agent Tinker LoRA RL and Hugging Face export, see [`backbone/tinker/README.md`](backbone/tinker/README.md).
 
-### 3. Train Qwen3-0.6B on Countdown with Codex
+### 3. Run a 25-step Countdown smoke test with Codex
 
-On a CUDA 13 host, follow [setup_env.sh](backbone/torchtitan/rl/examples/countdown/setup_env.sh)
-and activate the resulting environment. Install the Codex CLI and check
-`codex login status` before starting. From the repository root, set `CD_MODEL`
-to a local Qwen3-0.6B Hugging Face checkpoint and choose two free GPUs.
+Train Qwen3-0.6B on two GPUs and check that verified rewrites reach the optimizer.
+In one 25-step run on two B300s, ART-RL took **7m 43s** and fixed-task RL took
+**6m 16s**. ART-RL trained on **113 rewritten groups out of 800**.
+Four-number pass@1 was 54.7% vs. 39.1% on 32 held-out problems.
+
+After [environment setup and Codex login](backbone/torchtitan/rl/examples/countdown/README.md),
+run from the repository root with a fresh output directory.
 
 ```bash
-export CD_MODEL=/path/to/Qwen3-0.6B
-export RL_GPUS=0,1 CD_STEPS=25 CD_PROMPTS=32 CD_VAL_INTERVAL=10 CD_VAL_K=2
-ROOT="$HOME/experiments/countdown-codex"
-python -m backbone.torchtitan.rl.examples.countdown.prepare "$ROOT" --val4 32 --val5 32
-backbone/torchtitan/rl/examples/countdown/run.sh "$ROOT" artrl \
-  --author codex --batch 8 --parallel 1 --flush-seconds 5
+CD_MODEL=/path/to/Qwen3-0.6B RL_GPUS=0,1 \
+  backbone/torchtitan/rl/examples/countdown/smoke.sh "$HOME/experiments/countdown-art" artrl
 ```
 
-Use a fresh root for each run. The Countdown author defaults to Claude.
-`--author codex` calls `codex exec` once per batch in an ephemeral, read-only
-session. It sends the problems and policy answers to Codex and checks each
-rewrite locally before publishing it. Pass `--model` to select the Codex model.
-Check `$ROOT/logs/author.log` and `$ROOT/author/ledger.jsonl` for results.
-The Codex CLI does not report dollar cost here.
-
-For W&B, set `CD_WANDB=1` and `WANDB_PROJECT=artrl-countdown` before launching
-and supply `WANDB_API_KEY` through the environment. Training and evaluation
-use separate runs. Set `WANDB_RUN_GROUP` to group them.
+See the [paired baseline, results and replay example](backbone/torchtitan/rl/examples/countdown/README.md#what-the-trainer-repeats).
+The small validation sets and stochastic sampling make this a pipeline check.
 
 ## Reproduce Our Paper
 

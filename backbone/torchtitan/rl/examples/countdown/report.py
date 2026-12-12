@@ -60,9 +60,45 @@ def val_table(root: Path) -> dict[tuple[int, str], dict]:
     return out
 
 
+def trained_groups(root: Path) -> dict[str, int]:
+    """Count committed training groups, excluding prefetched and unused samples."""
+    lineage = root / "trainer" / "training_lineage"
+    rewritten = {
+        row["sample_revision"]
+        for row in _rows(lineage / "samples.jsonl")
+        if row["input"].get("rev", 0) > 0
+    }
+    counts = dict(total=0, mixed=0, rewritten=0, rewritten_mixed=0)
+    mixed = set()
+    events = lineage / "events.jsonl"
+    if not events.exists():
+        return counts
+    with events.open() as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # The trainer may still be writing the last line.
+            if row["event"] == "selected" and 0 < row["solved"] < row["total"]:
+                mixed.add(row["occurrence_id"])
+            elif row["event"] == "trained":
+                is_mixed = row["occurrence_id"] in mixed
+                counts["total"] += 1
+                counts["mixed"] += is_mixed
+                if row["sample_revision"] in rewritten:
+                    counts["rewritten"] += 1
+                    counts["rewritten_mixed"] += is_mixed
+    return counts
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("roots", nargs="+", type=Path)
+    ap.add_argument(
+        "--check-rewrites",
+        action="store_true",
+        help="fail if any supplied run trained on no rewritten groups",
+    )
     args = ap.parse_args()
     tables = {root.name: val_table(root) for root in args.roots}
     sets = sorted({s for t in tables.values() for (_, s) in t})
@@ -89,6 +125,10 @@ def main() -> None:
             f"\n{root.name}: zero-variance training groups: "
             f"all_fail={kinds['all_fail']} all_pass={kinds['all_pass']}"
         )
+        counts = trained_groups(root)
+        print("  trained groups: " + " ".join(f"{k}={v}" for k, v in counts.items()))
+        if args.check_rewrites and not counts["rewritten"]:
+            raise SystemExit(f"{root}: no trained rewrites. Check logs/author.log")
         st = root / "author" / "state.json"
         if st.exists():
             d = json.loads(st.read_text())

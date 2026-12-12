@@ -13,7 +13,7 @@ import random
 
 import pytest
 
-from backbone.torchtitan.rl.examples.countdown import author, prepare
+from backbone.torchtitan.rl.examples.countdown import author, prepare, report
 from backbone.torchtitan.rl.examples.countdown.task import (
     check_expression,
     count_solutions,
@@ -163,3 +163,25 @@ def test_cli_author(backend, monkeypatch, tmp_path):
     out, meta = author.cli_author(backend, [item], tmp_path, "test-model", 30)
     assert out == {"1": candidate}
     assert meta.get("cost_usd") == (0.01 if backend == "claude" else None)
+
+
+def test_trained_groups_excludes_prefetch_and_untrained_rewrites(tmp_path):
+    lineage = tmp_path / "trainer" / "training_lineage"
+    lineage.mkdir(parents=True)
+    samples = [
+        {"sample_revision": name, "input": {"rev": rev}}
+        for name, rev in [("seed", 0), ("changed", 1), ("pending", 2)]
+    ]
+    events = []
+    for name, solved in [("seed", 8), ("changed", 4), ("pending", 3)]:
+        fields = dict(occurrence_id=name, sample_revision=name)
+        events.append(dict(fields, event="selected", solved=solved, total=8))
+        if name != "pending":
+            events.append(dict(fields, event="trained"))
+    for kind, rows in [("samples", samples), ("events", events)]:
+        (lineage / f"{kind}.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in rows)
+        )
+    assert report.trained_groups(tmp_path) == dict(
+        total=2, mixed=1, rewritten=1, rewritten_mixed=1
+    )
