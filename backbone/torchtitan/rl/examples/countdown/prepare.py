@@ -31,11 +31,18 @@ from backbone.torchtitan.rl.examples.countdown.task import generate_rows
 
 
 def build(
-    train: int, val4: int, val5: int
+    train: int, val4: int, val5: int, train_operands: int = 4
 ) -> tuple[list[dict], list[dict], list[dict]]:
+    """``train_operands=5`` trains on a separate 5-number pool (seed 2, disjoint
+    from the 5-number validation set, seed 1): the hard-start setting, where the
+    base model solves ~1% and most groups carry no gradient."""
     pool = generate_rows(20_000, seed=0, prefix="cd")
     random.Random(0).shuffle(pool)
     held, rest = pool[:val4], pool[val4:]
+    if train_operands == 5:
+        rest = generate_rows(train, seed=2, prefix="c5", num_operands=5)
+    elif train_operands != 4:
+        raise ValueError("--train-operands must be 4 or 5")
     if train > len(rest):
         raise ValueError(f"--train {train} exceeds the {len(rest)} rows left")
     v5 = generate_rows(val5, seed=1, prefix="v5", num_operands=5)
@@ -62,8 +69,9 @@ def main() -> None:
     ap.add_argument("--train", type=int, default=19_744)
     ap.add_argument("--val4", type=int, default=256)
     ap.add_argument("--val5", type=int, default=256)
+    ap.add_argument("--train-operands", type=int, default=4, choices=(4, 5))
     args = ap.parse_args()
-    mix, v4, v5 = build(args.train, args.val4, args.val5)
+    mix, v4, v5 = build(args.train, args.val4, args.val5, args.train_operands)
     for root in args.roots:
         write_root(root, mix, {"val4": v4, "val5": v5})
         print(f"{root}: {len(mix)} train, {len(v4)} val4, {len(v5)} val5")

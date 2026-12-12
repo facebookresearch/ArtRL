@@ -36,6 +36,14 @@ elif [ "$ARM" != fixed ]; then
   exit 2
 fi
 
+SIDECAR_PID=
+if [ "${CD_WANDB:-0}" = 1 ]; then
+  "$PY" -m backbone.torchtitan.rl.examples.countdown.wandb_sidecar --root "$ROOT" \
+    --name "${WANDB_RUN_NAME:-$(basename "$ROOT")}" ${WANDB_RUN_GROUP:+--group "$WANDB_RUN_GROUP"} \
+    >> "$ROOT/logs/sidecar.log" 2>&1 &
+  SIDECAR_PID=$!
+fi
+
 set +e
 "$PY" -m backbone.torchtitan.rl.train \
   --module backbone.torchtitan.rl.examples.countdown \
@@ -44,7 +52,7 @@ RC=$?
 set -e
 mkdir -p "$ROOT/trainer"
 echo "$RC" > "$ROOT/trainer/DONE"
-if [ -n "$AUTHOR_PID" ]; then
-  wait "$AUTHOR_PID" || true
-fi
+for pid in $AUTHOR_PID $SIDECAR_PID; do
+  wait "$pid" || true
+done
 exit $RC
