@@ -138,3 +138,28 @@ def test_rule_author_publishes_new_version(root):
     changed = [r for r in new if r["rev"] == 1]
     assert len(changed) == state["accepted"]
     assert all(solvable(r["numbers"], r["target"]) for r in changed)
+
+
+@pytest.mark.parametrize("backend", ["codex", "claude"])
+def test_cli_author(backend, monkeypatch, tmp_path):
+    item = dict(id="1", numbers=[10, 20, 30, 40], target=100, kind="all_fail")
+    candidate = dict(id="1", numbers=[10, 20, 30], target=60, solution="10+20+30")
+
+    def run(cmd, **kwargs):
+        assert cmd[0] == backend
+        assert "--model" in cmd and "test-model" in cmd
+        assert "WANDB_API_KEY" not in kwargs["env"]
+        assert item["kind"] in kwargs["input"]
+        result = json.dumps([candidate])
+        if backend == "claude":
+            result = json.dumps({"result": result, "total_cost_usd": 0.01})
+        else:
+            assert cmd[1] == "exec" and cmd[-1] == "-"
+            assert "read-only" in cmd and "--ephemeral" in cmd
+        return author.subprocess.CompletedProcess(cmd, 0, stdout=result)
+
+    monkeypatch.setenv("WANDB_API_KEY", "test")
+    monkeypatch.setattr(author.subprocess, "run", run)
+    out, meta = author.cli_author(backend, [item], tmp_path, "test-model", 30)
+    assert out == {"1": candidate}
+    assert meta.get("cost_usd") == (0.01 if backend == "claude" else None)

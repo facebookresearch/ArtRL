@@ -113,6 +113,33 @@ bash examples/math_tinker_free/run.sh --steps 50
 
 Print accuracy, mixed-group counts, and rewrite stats anytime with `python -m examples.math_tinker_free.report exp/math-artrl`. For offline `--dry-run` checks, the Fixed-task RL comparison (`run_comparison.sh`), and full results, see [`examples/math_tinker_free/README.md`](examples/math_tinker_free/README.md). For terminal-agent Tinker LoRA RL and Hugging Face export, see [`backbone/tinker/README.md`](backbone/tinker/README.md).
 
+### 3. Train Qwen3-0.6B on Countdown with Codex
+
+On a CUDA 13 host, follow [setup_env.sh](backbone/torchtitan/rl/examples/countdown/setup_env.sh)
+and activate the resulting environment. Install the Codex CLI and check
+`codex login status` before starting. From the repository root, set `CD_MODEL`
+to a local Qwen3-0.6B Hugging Face checkpoint and choose two free GPUs.
+
+```bash
+export CD_MODEL=/path/to/Qwen3-0.6B
+export RL_GPUS=0,1 CD_STEPS=25 CD_PROMPTS=32 CD_VAL_INTERVAL=10 CD_VAL_K=2
+ROOT="$HOME/experiments/countdown-codex"
+python -m backbone.torchtitan.rl.examples.countdown.prepare "$ROOT" --val4 32 --val5 32
+backbone/torchtitan/rl/examples/countdown/run.sh "$ROOT" artrl \
+  --author codex --batch 8 --parallel 1 --flush-seconds 5
+```
+
+Use a fresh root for each run. The Countdown author defaults to Claude.
+`--author codex` calls `codex exec` once per batch in an ephemeral, read-only
+session. It sends the problems and policy answers to Codex and checks each
+rewrite locally before publishing it. Pass `--model` to select the Codex model.
+Check `$ROOT/logs/author.log` and `$ROOT/author/ledger.jsonl` for results.
+The Codex CLI does not report dollar cost here.
+
+For W&B, set `CD_WANDB=1` and `WANDB_PROJECT=artrl-countdown` before launching
+and supply `WANDB_API_KEY` through the environment. Training and evaluation
+use separate runs. Set `WANDB_RUN_GROUP` to group them.
+
 ## Reproduce Our Paper
 
 Paper: [ART-RL: Adaptively Rewriting Tasks Online for Agentic RL](https://yichuan-w.github.io/asset/data_rl_paper.pdf)
