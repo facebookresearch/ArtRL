@@ -115,9 +115,8 @@ Print accuracy, mixed-group counts, and rewrite stats anytime with `python -m ex
 
 ### 3. Run the Countdown demo: ART-RL vs Fixed-task RL in one command
 
-One command trains Qwen3-0.6B twice on the same 128 random five-number Countdown tasks for 80
-steps: once on the fixed pool, and once with Codex rewriting the tasks online (about 20
-minutes on two GPUs). Pass@1 on held-out problems, step 0 → step 80:
+One command trains Qwen3-0.6B twice on the same random Countdown tasks for 80 steps: once on
+the fixed pool, and once with Codex rewriting the tasks online (about 20 minutes on two GPUs). Pass@1 on held-out problems, step 0 → step 80:
 
 | Held-out set | Fixed-task RL | ART-RL |
 | --- | ---: | ---: |
