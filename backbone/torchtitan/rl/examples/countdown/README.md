@@ -85,10 +85,7 @@ The same setting over three seeds (separate runs of the same configuration):
 
 Each cell is Fixed-task RL → ART-RL at step 80. Every seed's paired 95%
 interval excludes zero on all three sets. The intervals resample held-out
-problems, not training seeds. A fixed seed does not make a run repeatable:
-vLLM sampling, the asynchronous rollout schedule and the author's output and
-timing all vary. Across five runs of this setting ART-RL led on every set, and
-its five-number gain ranged from +2.5 to +13.5 pp.
+problems, not training seeds.
 
 **More data does not close the gap.** Fixed-task RL with larger pools of
 random five-number tasks, same seed, steps and settings (pass@1 at step 80):
