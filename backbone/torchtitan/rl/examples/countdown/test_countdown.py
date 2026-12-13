@@ -49,7 +49,7 @@ def test_solver_knows_unsolvable():
 @pytest.fixture
 def root(tmp_path):
     r = tmp_path / "root"
-    mix, v4, v5 = prepare.build(64, 8, 8)
+    mix, v4, v5, _ = prepare.build(64, 8, 8)
     prepare.write_root(r, mix, {"val4": v4, "val5": v5})
     return r
 
@@ -185,3 +185,100 @@ def test_trained_groups_excludes_prefetch_and_untrained_rewrites(tmp_path):
     assert report.trained_groups(tmp_path) == dict(
         total=2, mixed=1, rewritten=1, rewritten_mixed=1
     )
+
+
+def test_calibrated_steps_keep_operands_and_exclude_previous_versions():
+    edit = author.calibration
+    original = dict(numbers=[90, 27, 65, 53], target=181)
+    hard = dict(numbers=[90, 27, 65, 53, 3], target=252, kind="all_fail")
+    choices = edit.edits(hard, [original, hard])
+    assert choices and any(len(row["numbers"]) == 4 for row in choices)
+    for row in choices:
+        assert edit.key(row) not in {edit.key(original), edit.key(hard)}
+        assert edit.level(row) < edit.level(hard)
+        assert check_expression(row["solution"], row["numbers"], row["target"])
+    easy = dict(numbers=[3, 4, 6, 8], target=21, kind="all_pass")
+    choices = edit.edits(easy, [])
+    assert choices
+    for row in choices:
+        assert row["numbers"] == easy["numbers"]
+        assert edit.level(row) > edit.level(easy)
+
+
+def test_calibrated_cli_uses_only_training_history(tmp_path, monkeypatch):
+    item = dict(
+        id="task", label="task", kind="all_fail", numbers=[2, 3, 5, 7, 11], target=26
+    )
+    peer = dict(label="peer", numbers=[2, 3, 5, 7], target=17, solved=3)
+    history = dict(item, solved=0, failure_tail="MISSING_OPERAND")
+    (tmp_path / "train_feedback.jsonl").write_text(
+        json.dumps(history) + "\n" + json.dumps(peer) + "\n"
+    )
+    (tmp_path / "val_results.jsonl").write_text("VALIDATION_SECRET")
+
+    def run(cmd, **kwargs):
+        prompt = kwargs["input"]
+        assert "VALIDATION_SECRET" not in prompt
+        assert "MISSING_OPERAND" in prompt and '"recent_mean": 3.0' in prompt
+        assert '"label": "peer"' in prompt
+        return author.subprocess.CompletedProcess(
+            cmd, 0, stdout='[{"id":0, "choice":0, "predicted":4, "target":999}]'
+        )
+
+    monkeypatch.setattr(author.subprocess, "run", run)
+    chosen, _ = author.cli_author(
+        "calibrated", [item], tmp_path / "author/sessions/00001", None, 60
+    )
+    assert chosen["task"]["target"] == item["options"][0]["target"] != 999
+    assert chosen["task"]["predicted"] == 4
+
+
+def test_trace_author_verifies_direction_and_repeats():
+    from backbone.torchtitan.rl.examples.countdown import trace_author as t
+
+    hard = dict(numbers=[96, 42, 11, 68, 77], target=549)
+    easier = dict(numbers=[96, 42, 11, 68], target=217, solution="96+42+11+68")
+    assert t.verify(hard, easier, "all_fail") is None
+    assert t.verify(hard, easier, "all_pass") == "not harder"
+    assert t.verify(hard, easier, "all_fail", [easier]) == "repeats an earlier version"
+    wrong = dict(easier, solution="96+42+11")
+    assert t.verify(hard, wrong, "all_fail") == "stated solution does not check"
+    six = dict(numbers=[96, 42, 11, 68, 7, 2], target=203, solution="96+42+11+68-7*2")
+    assert t.verify(easier, six, "all_pass") is None
+    assert t.verify(
+        dict(numbers=[1, 2, 3], target=6),
+        dict(numbers=[1] * 7, target=7, solution="1+1+1+1+1+1+1"),
+        "all_pass",
+    )
+
+
+def test_trace_cli_reads_rollouts_and_memory_not_validation(tmp_path, monkeypatch):
+    item = dict(
+        id="task",
+        label="task",
+        rev=1,
+        kind="all_fail",
+        numbers=[2, 3, 5, 7, 11],
+        target=26,
+        traces=["STUDENT_TRACE"],
+    )
+    past = dict(label="task", rev=0, numbers=[2, 3, 5, 7, 11], target=30, solved=0)
+    peer = dict(label="peer", numbers=[2, 3, 5, 7], target=17, solved=3)
+    (tmp_path / "train_feedback.jsonl").write_text(
+        json.dumps(past) + "\n" + json.dumps(peer) + "\n"
+    )
+    (tmp_path / "val_results.jsonl").write_text("VALIDATION_SECRET")
+
+    def run(cmd, **kwargs):
+        prompt = kwargs["input"]
+        assert "VALIDATION_SECRET" not in prompt
+        assert "STUDENT_TRACE" in prompt and '"target": 30' in prompt
+        assert '"mixed_peers": [{"numbers": [2, 3, 5, 7]' in prompt
+        reply = [dict(id="task", numbers=[2, 3, 5, 7], target=17, solution="2+3+5+7")]
+        return author.subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(reply))
+
+    monkeypatch.setattr(author.subprocess, "run", run)
+    chosen, _ = author.cli_author(
+        "trace", [item], tmp_path / "author/sessions/00001", None, 60
+    )
+    assert chosen["task"]["target"] == 17 and item["past"][0]["target"] == 30

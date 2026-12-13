@@ -109,6 +109,27 @@ class CountdownRollouter(Rollouter):
             _append(self._root / "val_results.jsonl", {"set": env_input.split, **base})
             return outputs
         passed = sum(1 for x in rewards if x > 0)
+        if os.getenv("CD_TRAIN_FEEDBACK") == "1":
+            texts = [completion_text(r) for r in rollouts]
+            _append(
+                self._root / "train_feedback.jsonl",
+                {
+                    "label": env_input.label,
+                    "rev": env_input.rev,
+                    "numbers": list(env_input.numbers),
+                    "target": env_input.target,
+                    "solved": passed,
+                    "version": version,
+                    "missing_answer": sum(not extract_answer(t) for t in texts),
+                    "success": next(
+                        (extract_answer(t) for t, r in zip(texts, rewards) if r > 0),
+                        None,
+                    ),
+                    "failure_tail": next(
+                        (t[-220:] for t, r in zip(texts, rewards) if r <= 0), None
+                    ),
+                },
+            )
         if passed in (0, len(rewards)):
             texts = [completion_text(r) for r in rollouts]
             answers = [extract_answer(t) for t in texts]
@@ -123,6 +144,8 @@ class CountdownRollouter(Rollouter):
                     "kind": "all_pass" if passed else "all_fail",
                     "k": len(rewards),
                     "answers": examples,
+                    # Whole attempts (tails) for an author that reads rollouts.
+                    "traces": [t[-900:] for t in texts[: 2 if passed else 3]],
                 },
             )
         return outputs
