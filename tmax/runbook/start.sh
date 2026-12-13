@@ -125,7 +125,8 @@ else
         >> "$TRAIN_LOG" 2>&1 < /dev/null &
     echo "$!" > "$TRAIN_PID"
 fi
-sleep 2
+# A trainer that fails its setup exits within seconds; catch that here.
+sleep "${TRL_START_CHECK_S:-2}"
 if ! running "$TRAIN_UNIT"; then
     stop_loop
     if [ "$SYSTEMD" = 1 ]; then

@@ -287,7 +287,8 @@ def test_without_user_systemd_a_running_trainer_is_not_replaced(detached):
 def test_without_user_systemd_a_failed_trainer_stops_the_new_loop(detached):
     go, state, loop, _ = detached
     (state / "fail-train").touch()
-    result, _ = go()
+    # Wait long enough for the stub's exit to be seen even on a loaded host.
+    result, _ = go(TRL_START_CHECK_S="10")
     assert result.returncode == 1
     assert loop.wait(timeout=10) is not None
 
