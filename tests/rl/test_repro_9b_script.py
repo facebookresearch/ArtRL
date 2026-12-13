@@ -49,6 +49,10 @@ def dry_run(tmp_path):
         json.dumps({"auth_mode": "chatgpt", "tokens": {"access_token": "t"}})
     )
     (home / ".codex/config.toml").write_text('model = "codex-test-model"\n')
+    (home / ".claude").mkdir()
+    (home / ".claude/.credentials.json").write_text(
+        json.dumps({"claudeAiOauth": {"accessToken": "t"}})
+    )
     base_env = {
         "PATH": f"{tools}:{os.environ['PATH']}",
         "HOME": str(home),
@@ -103,12 +107,49 @@ def test_codex_rewriter_needs_no_keys_and_writes_its_settings(dry_run):
     assert "starts trainer and loop detached" in out
 
 
-def test_claude_rewriter_still_asks_for_its_keys(dry_run):
-    result = dry_run()
+def test_named_claude_rewriter_needs_its_key(dry_run):
+    result = dry_run("--rewriter", "claude")
     assert result.returncode == 2
     assert "MISSING: ANTHROPIC_API_KEY" in result.stderr
-    assert "MISSING: SYNTH_ENV_FILE" in result.stderr
-    assert "SWE_RETUNE_AGENT=codex" not in result.stdout
+
+
+def test_auto_prefers_the_key_then_claude_then_codex(dry_run, tmp_path):
+    home = tmp_path / "home"
+    # A key wins, and keeps the paper run's --bare wrapper.
+    out = dry_run(ANTHROPIC_API_KEY="k").stdout
+    assert "rewriter: claude (ANTHROPIC_API_KEY is set" in out
+    assert "--bare" in out
+    assert "| EVOLVE_CLAUDE_REFUSAL_ROUTE=0\n" in out
+    # No key: the Claude Code sign-in, without --bare (it reads no sign-in).
+    result = dry_run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "rewriter: claude-account" in result.stdout
+    assert "--bare" not in result.stdout
+    assert f"| EVOLVE_CLAUDE_ACCOUNT_HOME={home / '.claude'}\n" in result.stdout
+    assert "| EVOLVE_CLAUDE_USE_API_KEY=0\n" in result.stdout
+    # No key, no Claude Code sign-in: codex.
+    (home / ".claude/.credentials.json").unlink()
+    out = dry_run().stdout
+    assert "rewriter: codex (no ANTHROPIC_API_KEY and no Claude Code sign-in" in out
+    assert "| SWE_RETUNE_AGENT=codex\n" in out
+    # Nothing at all: one missing input that names all three.
+    (home / ".codex/auth.json").unlink()
+    result = dry_run()
+    assert result.returncode == 2
+    assert "MISSING: a rewriter: ANTHROPIC_API_KEY" in result.stderr
+
+
+def test_a_configured_endpoint_keeps_the_refusal_route(dry_run, tmp_path):
+    synth = tmp_path / "synth.env"
+    synth.write_text("OPENAI_API_KEY=x\n")
+    out = dry_run(
+        ANTHROPIC_API_KEY="k",
+        SYNTH_ENV_FILE=str(synth),
+        SYNTH_API_BASE="https://e",
+        SYNTH_MODEL="m",
+    ).stdout
+    assert "| EVOLVE_CLAUDE_REFUSAL_ROUTE=1\n" in out
+    assert f"| SYNTH_ENV_FILE={synth}\n" in out
 
 
 def test_backend_follows_the_gpu_and_the_flag(dry_run):

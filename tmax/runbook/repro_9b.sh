@@ -19,14 +19,17 @@
 # Credentials, from the environment (never written by this script):
 #   DAYTONA_API_KEY   in ~/.config/daytona/env (the trainer reads it there; an
 #                     export alone does not reach it)
-#   --rewriter claude (the paper's): ANTHROPIC_API_KEY for the rewriter's Claude Code
-#                     (ANTHROPIC_BASE_URL optional), and SYNTH_ENV_FILE (a file with
-#                     OPENAI_API_KEY=...), SYNTH_API_BASE and SYNTH_MODEL for the
-#                     OpenAI-compatible endpoint a refused Claude session goes to
-#   --rewriter codex: the codex CLI signed in with a ChatGPT account (`codex login`;
-#                     its auth.json in ~/.codex or EVOLVE_CODEX_ACCOUNT_HOME); no keys
-# Tools, from PATH or CODEX_BIN / JQ_BIN / CLAUDE_BIN: codex, jq, claude (claude
-# rewriter only). Without a systemd user session start.sh starts detached processes.
+#   the rewriter, one of (--rewriter auto, the default, takes the first available):
+#     claude          ANTHROPIC_API_KEY for Claude Code, as the paper run did
+#                     (ANTHROPIC_BASE_URL optional); with SYNTH_ENV_FILE (a file with
+#                     OPENAI_API_KEY=...), SYNTH_API_BASE and SYNTH_MODEL a refused
+#                     session goes once to that OpenAI-compatible endpoint
+#     claude-account  Claude Code's own subscription sign-in (`claude`, then /login;
+#                     CLAUDE_CONFIG_DIR, ~/.claude or EVOLVE_CLAUDE_ACCOUNT_HOME)
+#     codex           the codex CLI's ChatGPT sign-in (`codex login`; ~/.codex or
+#                     EVOLVE_CODEX_ACCOUNT_HOME)
+# Tools, from PATH or CODEX_BIN / JQ_BIN / CLAUDE_BIN: codex, jq, claude (Claude
+# rewriters only). Without a systemd user session start.sh starts detached processes.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -40,7 +43,7 @@ PATCHED_TB21_SHA=68ae6da035a16109cd80ab01d5d1dc38e11ecf177b3d286e4398e39a588d650
 PAPER_9B_TB21_SHA=40c72c14efc9043326de3ab26c23723fe44463e9378ccfd7fb8b3fcde0a693f1
 
 usage() {
-    sed -n '8,29p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '8,32p' "$0" | sed 's/^# \{0,1\}//'
     cat <<'EOF'
 
 Options:
@@ -57,8 +60,9 @@ Options:
   --trainer-gpus N    trainer FSDP width (default 4 with 8+ GPUs, else 2); one GPU
                       goes to TB2.1 eval, the rest are single-GPU generators
   --profile NAME      tmax/runbook/profiles/NAME.env to write/use (default qwen35-9b-local)
-  --rewriter NAME     claude (default, the paper run's Opus 5.5 rewriter) or codex
-                      (the local codex CLI's ChatGPT sign-in; not the paper's rewriter)
+  --rewriter NAME     auto (default): claude when ANTHROPIC_API_KEY is set, else
+                      claude-account when Claude Code is signed in, else codex when
+                      the codex CLI is signed in; or name one of the three
   --codex-model NAME  model for --rewriter codex (default: model in its config.toml)
   --gen-backend NAME  SWE_GEN_BACKEND for the generators (default: the recipe's,
                       vllm_native on B300, where the recipe's backend trips an FA4 assert)
@@ -67,7 +71,7 @@ EOF
 }
 
 ROOT="" VENV="" MODEL="" CKPT_ROOT="" WORK="" PREPARED_DIR="" SEED_CONFIG="" TB21="" GPUS="" TRAINER_GPUS=""
-REWRITER=claude CODEX_MODEL="" GEN_BACKEND=""
+REWRITER=auto CODEX_MODEL="" GEN_BACKEND=""
 PROFILE_NAME=qwen35-9b-local MODE=run
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -93,8 +97,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$REWRITER" in
-    claude|codex) ;;
-    *) echo "--rewriter must be claude or codex" >&2; exit 2 ;;
+    auto|claude|claude-account|codex) ;;
+    *) echo "--rewriter must be auto, claude, claude-account or codex" >&2; exit 2 ;;
 esac
 
 PROBLEMS=0
@@ -158,36 +162,6 @@ if [ -f "$DAYTONA_FILE" ] && grep -q '^\(export \)\{0,1\}DAYTONA_API_KEY=.' "$DA
 else
     problem "DAYTONA_API_KEY=... in ~/.config/daytona/env (the trainer unit reads it there)"
 fi
-CODEX_HOME_DIR=""
-if [ "$REWRITER" = codex ]; then
-    CODEX_HOME_DIR=$(abspath "${EVOLVE_CODEX_ACCOUNT_HOME:-$HOME/.codex}")
-    if python3 -c 'import json, sys
-auth = json.load(open(sys.argv[1]))
-sys.exit(not (auth.get("auth_mode") == "chatgpt" and auth.get("tokens", {}).get("access_token")))' \
-        "$CODEX_HOME_DIR/auth.json" 2>/dev/null; then
-        ok "codex ChatGPT sign-in in $CODEX_HOME_DIR/auth.json"
-    else
-        problem "a ChatGPT sign-in in $CODEX_HOME_DIR/auth.json (run codex login, or set EVOLVE_CODEX_ACCOUNT_HOME)"
-    fi
-    if [ -z "$CODEX_MODEL" ] && [ -f "$CODEX_HOME_DIR/config.toml" ]; then
-        CODEX_MODEL=$(sed -n 's/^model *= *"\([^"]*\)".*/\1/p' "$CODEX_HOME_DIR/config.toml" | head -1)
-    fi
-    check "codex model $CODEX_MODEL" "--codex-model (no model in $CODEX_HOME_DIR/config.toml)" test -n "$CODEX_MODEL"
-else
-    check "ANTHROPIC_API_KEY set${ANTHROPIC_BASE_URL:+ (base $ANTHROPIC_BASE_URL)}" \
-        "ANTHROPIC_API_KEY (the rewriter's Claude Code, set EVOLVE_CLAUDE_MODEL to override; or --rewriter codex)" test -n "${ANTHROPIC_API_KEY:-}"
-    if [ -n "${SYNTH_ENV_FILE:-}" ] && grep -q '^OPENAI_API_KEY=.' "$SYNTH_ENV_FILE" 2>/dev/null; then
-        SYNTH_ENV_FILE=$(abspath "$SYNTH_ENV_FILE")
-        ok "OPENAI_API_KEY in SYNTH_ENV_FILE=$SYNTH_ENV_FILE"
-    else
-        problem "SYNTH_ENV_FILE naming a file with a line OPENAI_API_KEY=..."
-    fi
-    check "SYNTH_API_BASE=${SYNTH_API_BASE:-}" \
-        "SYNTH_API_BASE (your compatible base URL)" test -n "${SYNTH_API_BASE:-}"
-    check "SYNTH_MODEL=${SYNTH_MODEL:-}" "SYNTH_MODEL" test -n "${SYNTH_MODEL:-}"
-fi
-
-echo "== tools"
 tool() {  # name, override variable
     local path=${!2:-}
     [ -n "$path" ] || path=$(command -v "$1" || true)
@@ -200,8 +174,82 @@ tool() {  # name, override variable
 CODEX=$(tool codex CODEX_BIN)
 JQ=$(tool jq JQ_BIN)
 CLAUDE=$(tool claude CLAUDE_BIN)
+CLAUDE_HOME_DIR=$(abspath "${EVOLVE_CLAUDE_ACCOUNT_HOME:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}")
+CODEX_HOME_DIR=$(abspath "${EVOLVE_CODEX_ACCOUNT_HOME:-$HOME/.codex}")
+synth_ok() {  # the OpenAI-compatible endpoint a refused Claude session goes to
+    [ -n "${SYNTH_ENV_FILE:-}" ] && grep -q '^OPENAI_API_KEY=.' "$SYNTH_ENV_FILE" 2>/dev/null \
+        && [ -n "${SYNTH_API_BASE:-}" ] && [ -n "${SYNTH_MODEL:-}" ]
+}
+claude_signed_in() {
+    [ -n "$CLAUDE" ] && python3 -c 'import json, sys
+oauth = json.load(open(sys.argv[1])).get("claudeAiOauth") or {}
+sys.exit(not oauth.get("accessToken"))' "$CLAUDE_HOME_DIR/.credentials.json" 2>/dev/null
+}
+codex_signed_in() {
+    [ -n "$CODEX" ] && python3 -c 'import json, sys
+auth = json.load(open(sys.argv[1]))
+sys.exit(not (auth.get("auth_mode") == "chatgpt" and auth.get("tokens", {}).get("access_token")))' \
+        "$CODEX_HOME_DIR/auth.json" 2>/dev/null
+}
+# A refused Claude session goes once to the remote-API codex when the endpoint is
+# configured; without one it is not rerouted (EVOLVE_CLAUDE_REFUSAL_ROUTE=0).
+REFUSAL_ROUTE=0
+synth_ok && REFUSAL_ROUTE=1
+WHY="named by --rewriter"
+if [ "$REWRITER" = auto ]; then
+    if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+        REWRITER=claude WHY="ANTHROPIC_API_KEY is set, as in the paper run"
+    elif claude_signed_in; then
+        REWRITER=claude-account WHY="no ANTHROPIC_API_KEY; Claude Code is signed in at $CLAUDE_HOME_DIR"
+    elif codex_signed_in; then
+        REWRITER=codex WHY="no ANTHROPIC_API_KEY and no Claude Code sign-in; codex is signed in at $CODEX_HOME_DIR"
+    else
+        REWRITER=none
+        problem "a rewriter: ANTHROPIC_API_KEY (the paper run's), a Claude Code sign-in (claude, then /login) or a codex ChatGPT sign-in (codex login)"
+    fi
+fi
+case "$REWRITER" in
+    claude)
+        check "ANTHROPIC_API_KEY set${ANTHROPIC_BASE_URL:+ (base $ANTHROPIC_BASE_URL)}" \
+            "ANTHROPIC_API_KEY (or --rewriter claude-account / codex for a sign-in)" test -n "${ANTHROPIC_API_KEY:-}"
+        ;;
+    claude-account)
+        if claude_signed_in; then
+            ok "Claude Code sign-in in $CLAUDE_HOME_DIR/.credentials.json"
+        else
+            problem "a Claude Code sign-in in $CLAUDE_HOME_DIR/.credentials.json (run claude, then /login; or set EVOLVE_CLAUDE_ACCOUNT_HOME)"
+        fi
+        ;;
+    codex)
+        REFUSAL_ROUTE=0
+        if codex_signed_in; then
+            ok "codex ChatGPT sign-in in $CODEX_HOME_DIR/auth.json"
+        else
+            problem "a ChatGPT sign-in in $CODEX_HOME_DIR/auth.json (run codex login, or set EVOLVE_CODEX_ACCOUNT_HOME)"
+        fi
+        if [ -z "$CODEX_MODEL" ] && [ -f "$CODEX_HOME_DIR/config.toml" ]; then
+            CODEX_MODEL=$(sed -n 's/^model *= *"\([^"]*\)".*/\1/p' "$CODEX_HOME_DIR/config.toml" | head -1)
+        fi
+        check "codex model $CODEX_MODEL" "--codex-model (no model in $CODEX_HOME_DIR/config.toml)" test -n "$CODEX_MODEL"
+        ;;
+esac
+if [ "$REWRITER" != none ]; then
+    echo "  rewriter: $REWRITER ($WHY)"
+    case "$REWRITER" in
+        claude*)
+            if [ "$REFUSAL_ROUTE" = 1 ]; then
+                SYNTH_ENV_FILE=$(abspath "$SYNTH_ENV_FILE")
+                ok "refused sessions go to SYNTH_MODEL=$SYNTH_MODEL at SYNTH_API_BASE=$SYNTH_API_BASE"
+            else
+                echo "  no SYNTH_ENV_FILE / SYNTH_API_BASE / SYNTH_MODEL: a refused session is not rerouted"
+            fi
+            ;;
+    esac
+fi
+
+echo "== tools"
 TOOLS="CODEX JQ"
-[ "$REWRITER" = claude ] && TOOLS="$TOOLS CLAUDE"
+case "$REWRITER" in claude*) TOOLS="$TOOLS CLAUDE" ;; esac
 for t in $TOOLS; do
     name=$(tr '[:upper:]' '[:lower:]' <<< "$t")
     check "$name ${!t}" "$name on PATH (or ${t}_BIN)" test -n "${!t}"
@@ -297,10 +345,26 @@ SWE_EVAL_ROLLOUT_CONCURRENCY=$EVAL_CONC
 SWE_NUM_EVAL_ROLLOUT_WORKERS=$EVAL_CONC
 ${GEN_BACKEND:+SWE_GEN_BACKEND=$GEN_BACKEND}
 EOF
-    if [ "$REWRITER" = codex ]; then
-        cat <<EOF
-# --rewriter codex: the local codex CLI's ChatGPT sign-in instead of the paper run's
-# Claude Code on Opus 5.5. Same opus_short prompts, TMEM and blind verifier.
+    case "$REWRITER" in
+        claude)
+            cat <<EOF
+# rewriter: claude ($WHY)
+EVOLVE_CLAUDE_REFUSAL_ROUTE=$REFUSAL_ROUTE
+EOF
+            ;;
+        claude-account)
+            cat <<EOF
+# rewriter: claude-account ($WHY): the recipe's Claude Code on the subscription
+# sign-in instead of ANTHROPIC_API_KEY.
+EVOLVE_CLAUDE_USE_API_KEY=0
+EVOLVE_CLAUDE_ACCOUNT_HOME=$CLAUDE_HOME_DIR
+EVOLVE_CLAUDE_REFUSAL_ROUTE=$REFUSAL_ROUTE
+EOF
+            ;;
+        codex)
+            cat <<EOF
+# rewriter: codex ($WHY): the codex CLI's ChatGPT sign-in instead of the paper
+# run's Claude Code on Opus 5.5. Same opus_short prompts, TMEM and blind verifier.
 SWE_RETUNE_AGENT=codex
 EVOLVE_CODEX_ACCOUNT_HOME=$CODEX_HOME_DIR
 EVOLVE_CODEX_MODEL=$CODEX_MODEL
@@ -308,16 +372,21 @@ EVOLVE_CODEX_EXTRA_CONFIG=
 EVOLVE_CLAUDE_USE_API_KEY=0
 EVOLVE_CLAUDE_REFUSAL_ROUTE=0
 EOF
-    fi
+            ;;
+    esac
 }
 
 # The rewriter's Claude Code, restricted the way the 9B paper run ran it: shell and file tools
-# only, no web tools, MCP servers, slash commands, settings or plugin hooks.
+# only, no web tools, MCP servers, slash commands, settings or plugin hooks. --bare
+# authenticates with ANTHROPIC_API_KEY only, so a subscription sign-in runs without it;
+# the loop's own --setting-sources '' still keeps user settings and their hooks out.
 claude_wrapper_text() {
+    local bare=--bare
+    [ "$REWRITER" = claude ] || bare=
     cat <<EOF
 #!/bin/bash
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
-exec $(printf %q "$CLAUDE") "\$@" --bare --tools "Bash,Read,Edit,Write" \\
+exec $(printf %q "$CLAUDE") "\$@" $bare --tools "Bash,Read,Edit,Write" \\
   --disallowedTools WebSearch WebFetch --disable-slash-commands --strict-mcp-config \\
   --mcp-config '{"mcpServers":{}}'
 EOF

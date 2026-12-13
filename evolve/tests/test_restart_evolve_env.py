@@ -130,3 +130,15 @@ def test_without_a_sign_in_the_synth_env_file_is_still_required(tmp_path):
     for i, extra in enumerate(cases):
         with pytest.raises(subprocess.CalledProcessError):
             sourced_env(tmp_path / f"case{i}", SYNTH_ENV_FILE=None, **extra)
+
+
+def test_claude_sign_in_without_refusal_route_needs_no_synth_env_file(tmp_path):
+    got, _ = sourced_env(
+        tmp_path / "a",
+        SYNTH_ENV_FILE=None,
+        SWE_RETUNE_AGENT="claude",
+        EVOLVE_CLAUDE_REFUSAL_ROUTE="0",
+    )
+    assert got["UNIT"].startswith("evolve-root-")
+    with pytest.raises(subprocess.CalledProcessError):
+        sourced_env(tmp_path / "b", SYNTH_ENV_FILE=None, SWE_RETUNE_AGENT="claude")

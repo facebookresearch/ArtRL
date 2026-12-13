@@ -25,12 +25,14 @@ verifies the files in each task package.
 2. **Daytona API key (`DAYTONA_API_KEY`)**: required for isolated task sandboxes.
    Export it in your shell **and** write `DAYTONA_API_KEY=...` to `~/.config/daytona/env`
    (the trainer runs as a systemd user unit and reads it from there).
-3. **Claude API key (`ANTHROPIC_API_KEY`)**: required by the task-rewriting coding
-   agent (`claude` CLI on `PATH`; override model with `EVOLVE_CLAUDE_MODEL`, and
-   optionally set `ANTHROPIC_BASE_URL`).
-4. **OpenAI-compatible endpoint** (for loop chat calls & fallback sessions):
-   `SYNTH_API_BASE`, `SYNTH_MODEL`, and `SYNTH_ENV_FILE` containing `OPENAI_API_KEY=...`,
-   with `codex` and `jq` on `PATH`.
+3. **Rewriter credential**: `ANTHROPIC_API_KEY` for the task-rewriting Claude Code,
+   as in the paper run (`claude` CLI on `PATH`; override model with
+   `EVOLVE_CLAUDE_MODEL`, and optionally set `ANTHROPIC_BASE_URL`), or else a
+   Claude Code subscription sign-in or a Codex ChatGPT sign-in (see
+   [Rewriter sign-in](#rewriter-sign-in-hosts-without-systemd-b300)).
+4. **OpenAI-compatible endpoint** (optional; where a refused Claude session goes):
+   `SYNTH_API_BASE`, `SYNTH_MODEL`, and `SYNTH_ENV_FILE` containing `OPENAI_API_KEY=...`.
+   `codex` and `jq` on `PATH` either way.
 5. **Disk & W&B**: ~102 GB per checkpoint on host-local `--ckpt-root` (keeps last 2
    and every 20th), plus `wandb login`.
 
@@ -65,15 +67,22 @@ keeps the archived Debian security repository in the environments and test
 setup for `qemu-startup` and `qemu-alpine-ssh`. The other 87 rows are
 unchanged. An unknown digest generates a warning.
 
-### With a Codex sign-in, without systemd
+### Rewriter sign-in, hosts without systemd, B300
 
-`--rewriter codex` runs the rewriting sessions on the local `codex` CLI signed in
-with a ChatGPT account (`codex login`; its `auth.json` in `~/.codex`, or the
-directory `EVOLVE_CODEX_ACCOUNT_HOME` names). It needs neither `ANTHROPIC_API_KEY`
-nor the `SYNTH_*` endpoint. The model is the one in that directory's
-`config.toml`, or `--codex-model`. The prompts, teacher memory and blind
-verifier are the recipe's; only the agent differs from the paper run's Claude Code
-on Opus 5.5.
+The rewriter needs one of three credentials. `repro_9b.sh` takes the first one
+available and prints which (`--rewriter auto`, the default); `--rewriter NAME`
+names one:
+
+| `--rewriter` | Credential | Agent |
+|---|---|---|
+| `claude` | `ANTHROPIC_API_KEY` (the paper run's) | Claude Code, `--bare` |
+| `claude-account` | Claude Code's subscription sign-in (`claude`, then `/login`), in `CLAUDE_CONFIG_DIR`, `~/.claude` or `EVOLVE_CLAUDE_ACCOUNT_HOME` | Claude Code |
+| `codex` | the codex CLI's ChatGPT sign-in (`codex login`), in `~/.codex` or `EVOLVE_CODEX_ACCOUNT_HOME`; model from its `config.toml` or `--codex-model` | Codex |
+
+The prompts, teacher memory and blind verifier are the recipe's in all three; the
+Claude rewriters run the recipe's Opus 5.5. With `SYNTH_ENV_FILE`, `SYNTH_API_BASE`
+and `SYNTH_MODEL` set, a Claude session refused on policy grounds goes once to that
+OpenAI-compatible endpoint, as in the paper run; without them it is not rerouted.
 
 On a host without a systemd user session (`systemctl --user` cannot reach a
 manager), `start.sh` starts the trainer and the evolve loop as detached processes
@@ -83,13 +92,14 @@ manager), `start.sh` starts the trainer and the evolve loop as detached processe
 reboot. `ART_RL_NO_SYSTEMD=1` selects this path on a host that has a manager.
 
 On B300 the script sets `SWE_GEN_BACKEND=vllm_native` by itself; `--gen-backend`
-overrides it. For example, one 8-GPU host with three trainer GPUs, four
-generators and one evaluation GPU:
+overrides it. `launch_9b.sh` compiles kernels with the venv's own CUDA 13 toolchain
+unless `CUDA_HOME` is set: an older `nvcc` earlier on `PATH` (a conda base's CUDA
+12.8, say) cannot target the B300's `sm_103a`. For example, one 8-GPU host with
+three trainer GPUs, four generators and one evaluation GPU:
 
 ```bash
 bash tmax/runbook/repro_9b.sh --root /abs/exp/qwen35-9b --venv /abs/venv \
-    --model /abs/Qwen3.5-9B --ckpt-root /abs/local-ckpt \
-    --trainer-gpus 3 --rewriter codex --dry-run
+    --model /abs/Qwen3.5-9B --ckpt-root /abs/local-ckpt --trainer-gpus 3 --dry-run
 ```
 
 ## Multi-node launch (Slurm / Monarch TCP)

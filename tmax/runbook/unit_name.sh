@@ -28,3 +28,17 @@ art_rl_pid_alive() {
     pid=$(cat "$1" 2>/dev/null) || return 1
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
 }
+
+# Whether the rewriter needs the OpenAI-compatible endpoint's key (SYNTH_ENV_FILE).
+# Codex sessions need it unless they run on a ChatGPT sign-in
+# (EVOLVE_CODEX_ACCOUNT_HOME); Claude Code sessions need it only for the route a
+# refused session takes to the remote-API codex (EVOLVE_CLAUDE_REFUSAL_ROUTE,
+# default on). Claude Code's own login, a subscription or ANTHROPIC_API_KEY, is
+# checked by the loop itself.
+art_rl_rewriter_needs_synth() {
+    if [ "${SWE_RETUNE_AGENT:-codex}" = claude ]; then
+        [ "${EVOLVE_CLAUDE_REFUSAL_ROUTE:-1}" = 1 ]
+    else
+        [ -z "${EVOLVE_CODEX_ACCOUNT_HOME:-}" ]
+    fi
+}

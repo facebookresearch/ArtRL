@@ -313,3 +313,23 @@ def test_codex_account_needs_no_synth_env_file(starter, tmp_path):
     result, trace = run("--dry-run", SYNTH_ENV_FILE="")
     assert result.returncode == 0, result.stderr
     assert "train --dry-run" in trace
+
+
+def test_claude_sign_in_without_refusal_route_needs_no_synth_env_file(
+    starter, tmp_path
+):
+    run, _, _ = starter
+    (tmp_path / "trace").touch()
+    lines = [
+        line
+        for line in run.config.read_text().splitlines(True)
+        if not line.startswith("SYNTH_ENV_FILE=")
+    ]
+    base = "".join(lines) + "SWE_RETUNE_AGENT=claude\nEVOLVE_CLAUDE_USE_API_KEY=0\n"
+    run.config.write_text(base + "EVOLVE_CLAUDE_REFUSAL_ROUTE=1\n")
+    result, _ = run("--dry-run", SYNTH_ENV_FILE="")
+    assert result.returncode != 0
+    run.config.write_text(base + "EVOLVE_CLAUDE_REFUSAL_ROUTE=0\n")
+    result, trace = run("--dry-run", SYNTH_ENV_FILE="")
+    assert result.returncode == 0, result.stderr
+    assert "train --dry-run" in trace

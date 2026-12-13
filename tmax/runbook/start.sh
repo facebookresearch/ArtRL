@@ -40,11 +40,14 @@ test "${SWE_VAL_SAMPLES:-0}" -eq 89
 test "${SWE_TB2_VAL_K:-0}" -eq 5
 test "${SWE_NUM_EVAL_GENERATORS:-0}" -eq 1
 test "${SWE_EVAL_GEN_DP:-0}" -eq 1
-# Codex signed in with a ChatGPT account (EVOLVE_CODEX_ACCOUNT_HOME) needs no API key file.
-if [ -n "${EVOLVE_CODEX_ACCOUNT_HOME:-}" ] && [ "${SWE_RETUNE_AGENT:-codex}" = codex ]; then
+# shellcheck source=unit_name.sh
+. "$HERE/unit_name.sh"
+# A rewriter on a subscription sign-in needs no API key file (unit_name.sh).
+if [ "${SWE_RETUNE_AGENT:-codex}" != claude ] && [ -n "${EVOLVE_CODEX_ACCOUNT_HOME:-}" ]; then
     test -s "$EVOLVE_CODEX_ACCOUNT_HOME/auth.json" \
         || { echo "no auth.json in EVOLVE_CODEX_ACCOUNT_HOME=$EVOLVE_CODEX_ACCOUNT_HOME (run codex login)" >&2; exit 2; }
-else
+fi
+if art_rl_rewriter_needs_synth; then
     test -s "${SYNTH_ENV_FILE:?set SYNTH_ENV_FILE in the run config}"
 fi
 test -x "$TRL_BASE/bin/codex"
@@ -52,8 +55,6 @@ test -x "$TRL_BASE/bin/jq"
 [ -f "$HOME/.config/daytona/env" ] && . "$HOME/.config/daytona/env"
 : "${DAYTONA_API_KEY:?set DAYTONA_API_KEY or configure ~/.config/daytona/env}"
 EVO=$TRL_TT/evolve
-# shellcheck source=unit_name.sh
-. "$HERE/unit_name.sh"
 UNIT_SUFFIX=$(art_rl_unit_suffix "$TRL_BASE")
 TRAIN_UNIT=train-$UNIT_SUFFIX
 EVOLVE_UNIT=evolve-$UNIT_SUFFIX
