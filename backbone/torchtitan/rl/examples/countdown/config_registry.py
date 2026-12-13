@@ -22,6 +22,7 @@ the root's mix while the run trains. Knobs, from the environment:
 - ``CD_STEPS`` (default 600), ``CD_PROMPTS`` (64), ``CD_LR`` (2e-2), ``CD_SEED`` (0).
 - ``CD_VAL_INTERVAL`` (25), ``CD_VAL_K`` (4 samples per validation problem).
 - ``CD_GEN_MEM`` (0.25): fraction of the GPU vLLM may take (shared boxes).
+- ``CD_MAX_NORM`` (inf): gradient-norm clip; finite values guard against collapse.
 - ``CD_SEQ_LEN`` (8192): tokens per trainer microbatch; lower it to fit a shared GPU.
 - ``CD_WANDB`` (0): 1 logs to W&B (``WANDB_MODE=offline`` works without a key).
 
@@ -31,7 +32,6 @@ both on one GPU).
 
 from __future__ import annotations
 
-import math
 import os
 from pathlib import Path
 
@@ -166,7 +166,7 @@ def rl_countdown_qwen3_0_6b() -> Controller.Config:
             lr_scheduler=LRSchedulersContainer.Config(
                 warmup_steps=0, min_lr_factor=1.0
             ),
-            training=TrainingConfig(max_norm=math.inf),
+            training=TrainingConfig(max_norm=float(_env("CD_MAX_NORM", "inf"))),
             parallelism=ParallelismConfig(
                 data_parallel_shard_degree=1, tensor_parallel_degree=1
             ),

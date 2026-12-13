@@ -15,6 +15,7 @@ Each root gets::
     mix/version      0; the author bumps it on each publish
     eval/val4.jsonl  held-out 4-number problems (in distribution)
     eval/val5.jsonl  5-number problems (harder; the capability check)
+    eval/val6.jsonl  6-number problems, with ``--val6 N``
 
 The pool follows the score-centering reference: 20,000 problems from seed 0,
 shuffled with seed 0; the held-out head is taken before the training rows.
@@ -31,8 +32,8 @@ from backbone.torchtitan.rl.examples.countdown.task import generate_rows
 
 
 def build(
-    train: int, val4: int, val5: int, train_operands: int = 4
-) -> tuple[list[dict], list[dict], list[dict]]:
+    train: int, val4: int, val5: int, train_operands: int = 4, val6: int = 0
+) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
     """``train_operands=5`` trains on a separate 5-number pool (seed 2, disjoint
     from the 5-number validation set, seed 1): the hard-start setting, where the
     base model solves ~1% and most groups carry no gradient."""
@@ -46,7 +47,8 @@ def build(
     if train > len(rest):
         raise ValueError(f"--train {train} exceeds the {len(rest)} rows left")
     v5 = generate_rows(val5, seed=1, prefix="v5", num_operands=5)
-    return rest[:train], held, v5
+    v6 = generate_rows(val6, seed=3, prefix="v6", num_operands=6)
+    return rest[:train], held, v5, v6
 
 
 def write_root(root: Path, mix: list[dict], evals: dict[str, list[dict]]) -> None:
@@ -69,12 +71,19 @@ def main() -> None:
     ap.add_argument("--train", type=int, default=19_744)
     ap.add_argument("--val4", type=int, default=256)
     ap.add_argument("--val5", type=int, default=256)
+    ap.add_argument("--val6", type=int, default=0, help="6-number problems (0: none)")
     ap.add_argument("--train-operands", type=int, default=4, choices=(4, 5))
     args = ap.parse_args()
-    mix, v4, v5 = build(args.train, args.val4, args.val5, args.train_operands)
+    mix, v4, v5, v6 = build(
+        args.train, args.val4, args.val5, args.train_operands, args.val6
+    )
+    evals = {"val4": v4, "val5": v5, **({"val6": v6} if v6 else {})}
     for root in args.roots:
-        write_root(root, mix, {"val4": v4, "val5": v5})
-        print(f"{root}: {len(mix)} train, {len(v4)} val4, {len(v5)} val5")
+        write_root(root, mix, evals)
+        print(
+            f"{root}: {len(mix)} train, "
+            + ", ".join(f"{len(v)} {k}" for k, v in evals.items())
+        )
 
 
 if __name__ == "__main__":
