@@ -92,14 +92,27 @@ manager), `start.sh` starts the trainer and the evolve loop as detached processe
 reboot. `ART_RL_NO_SYSTEMD=1` selects this path on a host that has a manager.
 
 On B300 the script sets `SWE_GEN_BACKEND=vllm_native` by itself; `--gen-backend`
-overrides it. `launch_9b.sh` compiles kernels with the venv's own CUDA 13 toolchain
-unless `CUDA_HOME` is set: an older `nvcc` earlier on `PATH` (a conda base's CUDA
-12.8, say) cannot target the B300's `sm_103a`. For example, one 8-GPU host with
-three trainer GPUs, four generators and one evaluation GPU:
+overrides it.
+
+Kernels (FlashInfer, vLLM) compile at first use with `CUDA_HOME`'s `nvcc`, which
+must match the cudart headers beside it. Without a system CUDA toolkit of the venv's
+version this is easy to miss: an older `nvcc` earlier on `PATH` (a conda base's CUDA
+12.8, say) cannot target the B300's `sm_103a`, and the venv's own CUDA wheels can
+pair `nvcc` 13.4 with cudart 13.0 headers, which CCCL refuses. Either way the TB2.1
+eval engine dies on its first FlashInfer build. `cuda_home.sh` builds a matching
+toolkit outside the venv; pass it as `--cuda-home` (or export `CUDA_HOME`):
+
+```bash
+CUDA_HOME=$(bash tmax/runbook/cuda_home.sh /abs/venv /abs/cuda-13.0)
+```
+
+For example, one 8-GPU host with three trainer GPUs, four generators and one
+evaluation GPU:
 
 ```bash
 bash tmax/runbook/repro_9b.sh --root /abs/exp/qwen35-9b --venv /abs/venv \
-    --model /abs/Qwen3.5-9B --ckpt-root /abs/local-ckpt --trainer-gpus 3 --dry-run
+    --model /abs/Qwen3.5-9B --ckpt-root /abs/local-ckpt --trainer-gpus 3 \
+    --cuda-home "$CUDA_HOME" --dry-run
 ```
 
 ## Multi-node launch (Slurm / Monarch TCP)
