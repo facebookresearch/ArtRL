@@ -21,115 +21,16 @@ cd ../..
 export CUDA_HOME="$VIRTUAL_ENV/lib/python3.12/site-packages/nvidia/cu13"
 export PATH="$CUDA_HOME/bin:$PATH"
 export CD_MODEL="$(hf download Qwen/Qwen3-0.6B --revision c1899de289a04d12100db370d81485cdf75e47ca)"
-export RL_GPUS=0,1
 ```
 
-You can point `CD_MODEL` at an existing local checkpoint instead. For the ART-RL
-smoke test, install the Codex CLI, run `codex login` and verify `codex login status`.
+You can point `CD_MODEL` at an existing local checkpoint instead. For ART-RL,
+install the Codex CLI, run `codex login` and verify `codex login status`.
 We tested CLI 0.177.4 with the default model. The author sends tasks and sampled
 answers to Codex in an ephemeral, read-only session per batch. Usage limits or
 charges may apply. The CLI does not report dollar cost here. Fixed-task RL
 requires no author credentials.
 
-## Run the paired smoke test
-
-Use a fresh directory per run. Run either arm alone or both sequentially on the
-same GPU pair. The script prepares the data, trains and prints a report. The
-ART-RL check fails if no rewritten group reached a training step. Scores vary
-and there is no accuracy threshold.
-
-```bash
-D=backbone/torchtitan/rl/examples/countdown
-OUT="$HOME/experiments/countdown-$(date +%s)"
-"$D/smoke.sh" "$OUT/fixed" fixed
-"$D/smoke.sh" "$OUT/art" artrl
-python -m backbone.torchtitan.rl.examples.countdown.report "$OUT/fixed" "$OUT/art"
-```
-
-W&B is optional. Set `CD_WANDB=1`, `WANDB_PROJECT=artrl-countdown` and a
-shared `WANDB_RUN_GROUP` before running, with `WANDB_API_KEY` supplied through
-the environment. Training and evaluation log to separate runs. Follow
-`logs/trainer.log` and `logs/author.log` inside the experiment directory.
-
-## What the trainer repeats
-
-1. **Draw a task.** Both arms start from the same 19,744 four-number tasks.
-   The dataset shuffles indices and walks them without replacement, reshuffling
-   at the end of each epoch. Evaluation uses separate, unchanged tasks.
-2. **Sample eight new answers.** Each step uses 32 groups of eight completions.
-   Advantage is reward minus the group mean. A 0/8 or 8/8 group has zero
-   advantage for every answer. The trainer keeps it in the batch and writes
-   a signal to `signals.jsonl`. Mixed groups already provide a learning signal.
-3. **Rewrite in the background.** Codex sees the task and sample answers.
-   It makes 0/8 easier and 8/8 harder. Fewer numbers means easier. With equal
-   counts, more derivations of the target means easier. The verifier checks the
-   stated solution, operand constraints and direction. The author replaces the
-   same label in `mix/live.jsonl`, increments its revision and publishes a new
-   `mix/version`. The smoke test uses one worker with batches of up to eight.
-   Busy workers can miss signals. A label can be rewritten up to eight times.
-4. **Reinsert the new revision.** Every 32 training draws the dataset checks
-   the version. For each replacement it chooses a due time 1–128 draws ahead.
-   A due task takes the next available slot without advancing the shuffled
-   cursor. Ties can delay service. The latest revision also remains in the pool
-   for future epochs. Only the numbers and target go to the policy. It
-   generates eight fresh answers without seeing the author's solution.
-
-For example, in our smoke run, task `cd-02887` went from **0/8** on
-`[49, 20, 50, 60] → 97` at step 1 to **4/8** on `[49, 50, 60] → 59` at step 2.
-The verifier accepted `49 + 60 - 50`. Four answers then received +0.5 advantage
-and four received −0.5. The training log records group 44 as trained at step 2.
-
-The [report](report.py) joins `trainer/training_lineage/samples.jsonl` with
-`events.jsonl` by sample revision and uses occurrence IDs to match selected
-groups to trained groups. This excludes prefetches. Check the proposed changes
-in `author/ledger.jsonl` and actual publications in `author/publish.jsonl`.
-
-## One 25-step run
-
-Both arms used the same checkpoint, SGD learning rate 0.02, 32 groups per step,
-eight answers per group, and 32 held-out problems per set with two samples
-per problem at temperature 1. Pass@1 averages the binary scores of both samples.
-The runs used seed configuration 0, which leaves generator sampling unseeded.
-
-| Step | 4 numbers fixed | 4 numbers ART-RL | 5 numbers fixed | 5 numbers ART-RL |
-| ---: | ---: | ---: | ---: | ---: |
-| 0 | 6.25% | 14.06% | 0.00% | 0.00% |
-| 10 | 37.50% | 35.94% | 1.56% | 4.69% |
-| 20 | 39.06% | 54.69% | 12.50% | 9.38% |
-| 25 | 39.06% | 54.69% | 4.69% | 7.81% |
-
-| Arm | Trainer wall time on 2× B300 | Groups trained | Mixed | Rewritten | Rewritten and mixed |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Fixed | 6m 16s | 800 | 457 | 0 | 0 |
-| ART-RL + Codex | 7m 43s | 800 | 466 | 113 | 69 |
-
-The author accepted 131 proposals and rejected two. Some accepted changes
-had yet to reach training when it stopped. The 69 mixed rewritten groups are
-part of the 466 mixed groups. The overall difference was nine mixed groups.
-At step 25 ART-RL led by 15.63 and 3.13 percentage points respectively.
-Accounting for the different step-0 samples, the gains differed by 7.81 and
-3.13 points. One short run with small validation sets cannot establish a
-reliable effect. Times include startup, evaluation and final checkpointing,
-exclude environment setup and downloads, and can vary with compilation caches.
-
-## Longer comparison
-
-Use a new output directory. These commands run sequentially. For concurrent
-runs use separate shells and disjoint GPU pairs. The low-level launcher defaults
-to Claude for ART-RL. Select `--author codex` for Codex, optionally with
-`--model`, or `--author rule` for local rule-based rewrites.
-
-```bash
-D=backbone/torchtitan/rl/examples/countdown
-OUT="$HOME/experiments/countdown-long-$(date +%s)"
-export CD_STEPS=600 CD_PROMPTS=32 CD_SEED=42 CD_VAL_INTERVAL=50 CD_VAL_K=4
-python -m backbone.torchtitan.rl.examples.countdown.prepare "$OUT/fixed" "$OUT/art" --val4 256 --val5 256
-"$D/run.sh" "$OUT/fixed" fixed
-"$D/run.sh" "$OUT/art" artrl --author codex --batch 8 --parallel 1 --flush-seconds 5
-python -m backbone.torchtitan.rl.examples.countdown.report "$OUT/fixed" "$OUT/art"
-```
-
-## One-command demo: ART-RL vs Fixed-task RL from a hard start
+## Run the demo: ART-RL vs Fixed-task RL in 80 steps
 
 After setup, run the paired demo from the repository root. It prepares both
 arms, trains them, and prints the report and the paired comparison. With
@@ -233,9 +134,64 @@ came back with mixed rewards.
 The `calibrated` author is a narrower alternative: Codex only picks among
 locally constructed, verified edits that keep or reduce the operand count.
 
-Inspect a finished run again with these commands.
+W&B is optional. Set `CD_WANDB=1` and `WANDB_PROJECT`, with `WANDB_API_KEY`
+supplied through the environment; training and per-set evaluation log to
+separate runs. Follow `logs/trainer.log` and `logs/author.log` inside each arm's
+directory, and inspect a finished run again with these commands.
 
 ```bash
 python -m backbone.torchtitan.rl.examples.countdown.report "$OUT/fixed" "$OUT/art"
 python -m backbone.torchtitan.rl.examples.countdown.compare "$OUT/fixed" "$OUT/art"
+```
+
+## What the trainer repeats
+
+1. **Draw a task.** The dataset walks `mix/live.jsonl` in a shuffled order
+   without replacement and reshuffles at the end of each epoch. In the demo
+   the pool has 128 tasks and each step draws 16, so every task comes back
+   once per eight steps. Evaluation uses separate tasks that never change.
+2. **Sample eight answers.** Advantage is reward minus the group mean, so a
+   0/8 or 8/8 group has zero advantage. The trainer keeps it in the batch and
+   writes a signal to `signals.jsonl`.
+3. **Rewrite in the background.** The author turns each signal into a new
+   version of the same label in `mix/live.jsonl`, increments its `rev` and
+   publishes a new `mix/version`. The trainer never waits for it.
+4. **Serve the new revision.** The dataset checks the version once per step and
+   swaps in each newer revision in place. With `CD_REINSERT_WINDOW=0`, as in
+   the demo, the revision is drawn at the task's next turn in the epoch order,
+   as in the terminal-agent runs. A positive window instead schedules an extra
+   draw within that many draws, for pools too large to revisit within a run.
+   The policy sees only the numbers and target, never the author's solution.
+
+The [report](report.py) joins `trainer/training_lineage/samples.jsonl` with
+`events.jsonl` by sample revision and uses occurrence IDs to match selected
+groups to trained groups, excluding prefetches. Proposed changes are in
+`author/ledger.jsonl` and publications in `author/publish.jsonl`.
+
+## Other entry points
+
+**Pipeline check (about 8 minutes).** `smoke.sh` trains one arm for 25 steps
+on the 4-number pool and, for ART-RL, fails if no rewritten group reached an
+optimizer step. Its 32-problem validation sets are a plumbing check, not a
+comparison.
+
+```bash
+D=backbone/torchtitan/rl/examples/countdown
+OUT="$HOME/experiments/countdown-smoke-$(date +%s)"
+RL_GPUS=0,1 "$D/smoke.sh" "$OUT/art" artrl
+```
+
+**Custom runs.** `prepare.py` builds roots and `run.sh` runs one arm on one
+root with any author: `--author trace` (the demo), `calibrated`, `codex`,
+`claude` (the low-level default) or `rule` (local, no model). The `CD_*`
+knobs are listed in [`config_registry.py`](config_registry.py).
+
+```bash
+D=backbone/torchtitan/rl/examples/countdown
+OUT="$HOME/experiments/countdown-long-$(date +%s)"
+export CD_STEPS=600 CD_PROMPTS=32 CD_SEED=42 CD_VAL_INTERVAL=50 CD_VAL_K=4
+python -m backbone.torchtitan.rl.examples.countdown.prepare "$OUT/fixed" "$OUT/art" --val4 256 --val5 256
+RL_GPUS=0,1 "$D/run.sh" "$OUT/fixed" fixed
+RL_GPUS=0,1 CD_TRAIN_FEEDBACK=1 "$D/run.sh" "$OUT/art" artrl --author trace --batch 8 --parallel 4
+python -m backbone.torchtitan.rl.examples.countdown.report "$OUT/fixed" "$OUT/art"
 ```

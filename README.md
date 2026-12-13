@@ -113,23 +113,24 @@ bash examples/math_tinker_free/run.sh --steps 50
 
 Print accuracy, mixed-group counts, and rewrite stats anytime with `python -m examples.math_tinker_free.report exp/math-artrl`. For offline `--dry-run` checks, the Fixed-task RL comparison (`run_comparison.sh`), and full results, see [`examples/math_tinker_free/README.md`](examples/math_tinker_free/README.md). For terminal-agent Tinker LoRA RL and Hugging Face export, see [`backbone/tinker/README.md`](backbone/tinker/README.md).
 
-### 3. Run a 25-step Countdown smoke test with Codex
+### 3. Run the Countdown demo: ART-RL vs Fixed-task RL in one command
 
-Train Qwen3-0.6B on two GPUs and check that verified rewrites reach the optimizer.
-In one 25-step run on two B300s, ART-RL took **7m 43s** and fixed-task RL took
-**6m 16s**. ART-RL trained on **113 rewritten groups out of 800**.
-Four-number pass@1 was 54.7% vs. 39.1% on 32 held-out problems.
+Train Qwen3-0.6B from 128 random five-number tasks it solves about 1% of the time, with and
+without a Codex task author, for 80 steps each (about 20 minutes on two B300s with the arms
+in parallel). In our run, ART-RL reached **27.5%** five-number and **16.4%** six-number
+pass@1 versus **14.3%** and **7.2%** for Fixed-task RL, and led on every held-out set in
+three seeds. The author's rewrites cut unreachable tasks down to three numbers and then add
+one number at a time, reaching six.
 
 After [environment setup and Codex login](backbone/torchtitan/rl/examples/countdown/README.md),
 run from the repository root with a fresh output directory.
 
 ```bash
-CD_MODEL=/path/to/Qwen3-0.6B RL_GPUS=0,1 \
-  backbone/torchtitan/rl/examples/countdown/smoke.sh "$HOME/experiments/countdown-art" artrl
+CD_MODEL=/path/to/Qwen3-0.6B RL_GPUS=0,0 ART_GPUS=1,1 \
+  backbone/torchtitan/rl/examples/countdown/demo.sh "$HOME/experiments/countdown-demo"
 ```
 
-See the [paired baseline, results and replay example](backbone/torchtitan/rl/examples/countdown/README.md#what-the-trainer-repeats).
-The small validation sets and stochastic sampling make this a pipeline check.
+See the [setting, per-seed results and the curriculum the author wrote](backbone/torchtitan/rl/examples/countdown/README.md#run-the-demo-art-rl-vs-fixed-task-rl-in-80-steps).
 
 ## Reproduce Our Paper
 
