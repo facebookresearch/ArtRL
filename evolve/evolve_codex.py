@@ -33,6 +33,7 @@ from __future__ import annotations
 import collections
 import contextlib
 import difflib
+from concurrent.futures import Future, ThreadPoolExecutor
 import hashlib
 import json
 import logging
@@ -48,19 +49,17 @@ import tempfile
 import threading
 import time
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import task_package as ev
 import harder_work
-import llm_client as llm
 import rate_gate
 import sandbox_wait_hook
 import session_kill_shim
-import simplify_operators as so
 import student_tool
-
-import task_package as ev
+import simplify_operators as so
+import llm_client as llm
 import task_size as ts
 import verifier_literals as vl
 from rewrite_deadline import RewriteDeadline
@@ -68,10 +67,10 @@ from rewriter_agent import RewriterAgent
 from tmax import layout, rollout_record
 from tmax.evolution_metrics import REPAIR_KINDS
 from verifier_probes import (
-    load_probe_contract,
     run_executable,
     SemanticProbeContract,
     SemanticProbeMisses,
+    load_probe_contract,
     verify_probes,
 )
 
@@ -166,9 +165,7 @@ if SAFEGUARD_ROUTE and not LOCAL_HARNESS:
     )
 # EVOLVE_REMOTE_MODEL names the remote-API model for routed sessions only (refusal and
 # safeguard routes), so the loop's own chat calls can stay on SYNTH_MODEL.
-REMOTE_MODEL = os.environ.get("EVOLVE_REMOTE_MODEL") or os.environ.get(
-    "SYNTH_MODEL", "gpt-5.6-sol"
-)
+REMOTE_MODEL = os.environ.get("EVOLVE_REMOTE_MODEL") or os.environ.get("SYNTH_MODEL", "gpt-5.6-sol")
 # EVOLVE_CLAUDE_REFUSAL_ROUTE (on by default, set 0 to opt out): only for
 # EVOLVE_AGENT=claude sessions on Opus 5.5 (CLAUDE_REFUSAL_MODELS); inert
 # otherwise. A rewrite whose Claude session ends in a policy refusal is sent
@@ -251,9 +248,7 @@ MODEL_BY_KIND = dict(
 # loop.log warning; each session records the lane of every invocation ("lanes").
 # An operator may write {"mode": "bedrock"} by hand too.
 BEDROCK_ENV_FILE = os.environ.get("EVOLVE_CLAUDE_BEDROCK_ENV", "")
-BEDROCK_MODEL = os.environ.get(
-    "EVOLVE_CLAUDE_BEDROCK_MODEL", "us.anthropic.claude-opus-5-5"
-)
+BEDROCK_MODEL = os.environ.get("EVOLVE_CLAUDE_BEDROCK_MODEL", "us.anthropic.claude-opus-5-5")
 SPLIT_SEC = int(os.environ.get("EVOLVE_CLAUDE_SPLIT_SEC", "1800"))
 # Spent-credit wording only; a rate-limit message that mentions billing or plans
 # must not switch the lane for good.
@@ -301,9 +296,7 @@ def _refusal_model(model: str | None) -> bool:
 def _claude_routing() -> bool:
     """EVOLVE_CLAUDE_REFUSAL_ROUTE applies to this run."""
     return (
-        CLAUDE_REFUSAL_ROUTE
-        and EVOLVE_AGENT == "claude"
-        and _refusal_model(CLAUDE_MODEL)
+        CLAUDE_REFUSAL_ROUTE and EVOLVE_AGENT == "claude" and _refusal_model(CLAUDE_MODEL)
     )
 
 
@@ -323,7 +316,7 @@ def remote_fallback_available(rewrite: layout.RewriteDir) -> bool:
 def _session_harness(
     rewrite: layout.RewriteDir, resumes: layout.SessionDir | None
 ) -> str | None:
-    """ "local" or "remote" under the local harness, None otherwise. A resumed
+    """"local" or "remote" under the local harness, None otherwise. A resumed
     session keeps the harness of the thread it continues. A Claude run under
     EVOLVE_CLAUDE_REFUSAL_ROUTE records "remote" for its routed sessions."""
     if _claude_routing():
@@ -360,9 +353,7 @@ def _agent_bin() -> Path:
 
 def _require_codex() -> None:
     if EVOLVE_AGENT not in REWRITER_AGENTS:
-        raise ValueError(
-            f"EVOLVE_AGENT must be {' or '.join(REWRITER_AGENTS)}, got {EVOLVE_AGENT!r}"
-        )
+        raise ValueError(f"EVOLVE_AGENT must be {' or '.join(REWRITER_AGENTS)}, got {EVOLVE_AGENT!r}")
     if not _agent_bin().exists():
         raise RuntimeError(f"{EVOLVE_AGENT} binary not found at {_agent_bin()}")
     if SAFEGUARD_ROUTE and LOCAL_HARNESS and EVOLVE_AGENT == "codex":
@@ -629,14 +620,10 @@ def claude_refused(session: layout.SessionDir) -> bool:
 def raise_if_refused(session: layout.SessionDir) -> None:
     """Stop at a Claude refusal before anything resumes the refused thread."""
     if claude_refused(session):
-        raise ClaudeRefused(
-            f"Claude refused the session on policy grounds ({session.path.name})"
-        )
+        raise ClaudeRefused(f"Claude refused the session on policy grounds ({session.path.name})")
 
 
-def provider_block(
-    session: layout.SessionDir | None, exc: BaseException
-) -> Filtered | None:
+def provider_block(session: layout.SessionDir | None, exc: BaseException) -> Filtered | None:
     """The Filtered to raise for a session a provider stopped, else None."""
     if session is None:
         return None
@@ -864,18 +851,11 @@ def _lane_state() -> dict:
         return {"mode": "arena"}
 
 
-def _set_lane(
-    mode: str, reason: str, session: Path, until: float | None = None
-) -> None:
+def _set_lane(mode: str, reason: str, session: Path, until: float | None = None) -> None:
     """Record a lane change (caller holds ``_lane_lock``). Never writes a key value."""
     evo = layout.Root.from_env().evolution
-    state = {
-        "mode": mode,
-        "since": layout.stamp(),
-        "until": until,
-        "reason": reason[:300],
-        "session": str(session),
-    }
+    state = {"mode": mode, "since": layout.stamp(), "until": until, "reason": reason[:300],
+             "session": str(session)}
     layout.write_json_atomic(evo.claude_lanes, state)
     layout.append_jsonl(evo.claude_lanes_log, state)
     log.warning("claude lanes -> %s (%s) after %s", mode, reason[:300], session)
@@ -908,15 +888,9 @@ def _arena_outcome(stdout: str) -> tuple[str, str] | None:
         return None
     text = str(result.get("result") or "")[:500]
     status = result.get("api_error_status")
-    if status == 402 or (
-        status in (400, 401, 403, 429) and _CREDIT_SIGNAL.search(text)
-    ):
+    if status == 402 or (status in (400, 401, 403, 429) and _CREDIT_SIGNAL.search(text)):
         return "spent", f"api_error_status={status}: {text}"
-    if (
-        status in _OVERLOAD_STATUS
-        or _RATE_SIGNAL.search(text)
-        or "overloaded" in text.lower()
-    ):
+    if status in _OVERLOAD_STATUS or _RATE_SIGNAL.search(text) or "overloaded" in text.lower():
         return "strained", f"api_error_status={status}: {text}"
     return None
 
@@ -928,10 +902,8 @@ def _bedrock_credentials() -> dict:
         key, sep, value = line.strip().partition("=")
         if sep and key.startswith("AWS_"):
             values[key] = value.strip().strip("'\"")
-    if not (
-        "AWS_BEARER_TOKEN_BEDROCK" in values
-        or {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} <= values.keys()
-    ):
+    if not ("AWS_BEARER_TOKEN_BEDROCK" in values
+            or {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} <= values.keys()):
         raise RuntimeError(f"{BEDROCK_ENV_FILE} holds no AWS credentials")
     return values
 
@@ -975,9 +947,7 @@ def _claude_env(home: Path, lane: str = "arena") -> dict:
         env.setdefault("AWS_REGION", "us-east-1")
         env["CLAUDE_CODE_USE_BEDROCK"] = "1"
         # The CLI's background model defaults to a Bedrock id that may be retired.
-        env[
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL"
-        ] = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
         env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = "us.anthropic.claude-sonnet-4-6"
         return env
     if os.environ.get("EVOLVE_CLAUDE_USE_API_KEY") == "1":
@@ -1098,31 +1068,25 @@ def _provider_overrides(local: bool | None = None) -> list[str]:
         return search + _extra_config(local)
     if ACCOUNT_HOME or os.environ.get("EVOLVE_CODEX_AUTH_FILE"):
         return ["model_provider=openai"] + search + _extra_config(local)
-    return (
-        [
-            # codex 0.149 offers the web tool to a custom provider only when its
-            # name is exactly "OpenAI"; "openai" gets none, whatever web_search says.
-            f"model_providers.oai.name={'OpenAI' if WEB_SEARCH else 'openai'}",
-            f"model_providers.oai.base_url={API_BASE}",
-            "model_providers.oai.env_key=OPENAI_API_KEY",
-            # The CLI's defaults give up after a few 429s a few seconds apart; a
-            # pooled ChatGPT account under a large run rate-limits for longer, and
-            # each lost session is a lost rewrite. EVOLVE_CODEX_EXTRA_CONFIG, passed
-            # after, can override.
-            "model_providers.oai.request_max_retries=10",
-            "model_providers.oai.stream_max_retries=20",
-            "model_provider=oai",
-        ]
-        + search
-        + _extra_config(local)
-    )
+    return [
+        # codex 0.149 offers the web tool to a custom provider only when its
+        # name is exactly "OpenAI"; "openai" gets none, whatever web_search says.
+        f"model_providers.oai.name={'OpenAI' if WEB_SEARCH else 'openai'}",
+        f"model_providers.oai.base_url={API_BASE}",
+        "model_providers.oai.env_key=OPENAI_API_KEY",
+        # The CLI's defaults give up after a few 429s a few seconds apart; a
+        # pooled ChatGPT account under a large run rate-limits for longer, and
+        # each lost session is a lost rewrite. EVOLVE_CODEX_EXTRA_CONFIG, passed
+        # after, can override.
+        "model_providers.oai.request_max_retries=10",
+        "model_providers.oai.stream_max_retries=20",
+        "model_provider=oai",
+    ] + search + _extra_config(local)
 
 
 def _session_cmd(run: SessionRun, cwd: Path, *, resume: str | None) -> list[str]:
     if not SDK_PY:
-        raise RuntimeError(
-            "set TRL_SDK_PY to the python of the virtualenv with the codex SDK"
-        )
+        raise RuntimeError("set TRL_SDK_PY to the python of the virtualenv with the codex SDK")
     cmd = [
         SDK_PY,
         str(SESSION_DRIVER),
@@ -1297,25 +1261,16 @@ def _run_codex(
     sd.prompt.write_text(prompt)
     if (cwd / "sandbox").is_file():
         _sandbox_boot(cwd)
-    cmd, env, lane = rewriter.command(
-        run, cwd, resume=resume, routed=agent != EVOLVE_AGENT
-    )
+    cmd, env, lane = rewriter.command(run, cwd, resume=resume, routed=agent != EVOLVE_AGENT)
     # Streamed to disk rather than captured in memory. A session runs for tens
     # of minutes, so a killed one (SIGKILL leaves no record at all) keeps whatever
     # ran, `tail -f` works on a live one, and the provider's refusal line lands on
     # disk the moment it is printed.
-    gate = _rate_gate(
-        BEDROCK_MODEL if lane == "bedrock" else run.meta.get("model") or ""
-    )
+    gate = _rate_gate(BEDROCK_MODEL if lane == "bedrock" else run.meta.get("model") or "")
     if gate is not None:
         waited = gate.wait_turn()
         if waited:
-            log.info(
-                "%s: rate gate %s held this start %.0fs",
-                sd.path,
-                gate.path.name,
-                waited,
-            )
+            log.info("%s: rate gate %s held this start %.0fs", sd.path, gate.path.name, waited)
     try:
         with sd.stdout.open("w") as out_f, sd.stderr.open("w") as err_f:
             proc = subprocess.Popen(
@@ -1345,9 +1300,7 @@ def _run_codex(
     result = subprocess.CompletedProcess(
         cmd, proc.returncode, _read_stream(sd.stdout), _read_stream(sd.stderr)
     )
-    outcome = (
-        _arena_outcome(result.stdout) if lane == "arena" and BEDROCK_ENV_FILE else None
-    )
+    outcome = _arena_outcome(result.stdout) if lane == "arena" and BEDROCK_ENV_FILE else None
     if outcome is not None and _provider_try < PROVIDER_RESUMES + 4:
         kind, why = outcome
         with _lane_lock:
@@ -1355,12 +1308,7 @@ def _run_codex(
                 if _lane_state().get("mode") != "bedrock":
                     _set_lane("bedrock", f"arena credit spent: {why}", sd.path)
             elif _lane_state().get("mode") == "arena" or _lane_state().get("until"):
-                _set_lane(
-                    "split",
-                    f"arena strained: {why}",
-                    sd.path,
-                    until=time.time() + SPLIT_SEC,
-                )
+                _set_lane("split", f"arena strained: {why}", sd.path, until=time.time() + SPLIT_SEC)
         # Run this session again on bedrock now: continue its thread when the
         # CLI recorded one, else start the job over under a fresh id.
         home = Path(run.meta.get("claude_config_dir") or sd.codex_home)
@@ -1372,55 +1320,27 @@ def _run_codex(
         global _lane_turn
         with _lane_lock:
             _lane_turn = 0  # the next split pick is bedrock
-        log.warning(
-            "%s: arena %s; retrying on %s (%s)",
-            sd.path,
-            kind,
-            "bedrock" if kind == "spent" else "the next lane",
-            "resume" if threaded else "fresh",
-        )
+        log.warning("%s: arena %s; retrying on %s (%s)", sd.path, kind,
+                    "bedrock" if kind == "spent" else "the next lane",
+                    "resume" if threaded else "fresh")
         if threaded:
-            return _run_codex(
-                run,
-                cwd,
-                _PROVIDER_RESUME_JOB.format(failure=f"arena {kind}"),
-                resume=sid,
-                _provider_try=_provider_try + 1,
-                _start_try=_start_try,
-            )
+            return _run_codex(run, cwd, _PROVIDER_RESUME_JOB.format(failure=f"arena {kind}"),
+                              resume=sid, _provider_try=_provider_try + 1, _start_try=_start_try)
         if not resume:
             run.meta["claude_session_id"] = str(uuid.uuid4())
-        return _run_codex(
-            run,
-            cwd,
-            job_prompt,
-            resume=resume,
-            _provider_try=_provider_try + 1,
-            _start_try=_start_try,
-        )
+        return _run_codex(run, cwd, job_prompt, resume=resume, _provider_try=_provider_try + 1,
+                          _start_try=_start_try)
     if result.returncode:
-        if (
-            CLI_START_RETRY
-            and _start_try < CLI_START_RETRIES
-            and _cli_start_failed(result.stdout, result.stderr)
-        ):
+        if CLI_START_RETRY and _start_try < CLI_START_RETRIES and _cli_start_failed(result.stdout, result.stderr):
             wait = random.uniform(*CLI_START_WAIT_SEC)
-            log.info(
-                f"{sd.path}: CLI start failed (CA trust setup); restarting in {wait:.0f}s "
-                f"({_start_try + 1} of {CLI_START_RETRIES})"
-            )
+            log.info(f"{sd.path}: CLI start failed (CA trust setup); restarting in {wait:.0f}s "
+                     f"({_start_try + 1} of {CLI_START_RETRIES})")
             for f in (sd.prompt, sd.stdout, sd.stderr):
                 if f.exists():
                     f.rename(f.with_name(f"{f.stem}.start{_start_try}{f.suffix}"))
             time.sleep(wait)
-            return _run_codex(
-                run,
-                cwd,
-                job_prompt,
-                resume=resume,
-                _provider_try=_provider_try,
-                _start_try=_start_try + 1,
-            )
+            return _run_codex(run, cwd, job_prompt, resume=resume, _provider_try=_provider_try,
+                              _start_try=_start_try + 1)
         failure_type = _agent_failure_type(result.stdout, result.stderr)
         if (
             failure_type == "provider_rate_limit"
@@ -1438,12 +1358,7 @@ def _run_codex(
                 wait = _provider_wait(failure_type, _provider_try, gate)
                 log.info(
                     "%s: %s; resuming thread %s in %ds (%d of %d)",
-                    sd.path,
-                    failure_type,
-                    sid,
-                    wait,
-                    _provider_try + 1,
-                    PROVIDER_RESUMES,
+                    sd.path, failure_type, sid, wait, _provider_try + 1, PROVIDER_RESUMES,
                 )
                 # Keep this invocation's record beside the next one's.
                 for f in (sd.prompt, sd.stdout, sd.stderr):
@@ -1463,24 +1378,14 @@ def _run_codex(
             wait = _provider_wait(failure_type, _provider_try, gate)
             log.info(
                 "%s: %s before a thread was recorded; restarting in %ds (%d of %d)",
-                sd.path,
-                failure_type,
-                wait,
-                _provider_try + 1,
-                PROVIDER_RESUMES,
+                sd.path, failure_type, wait, _provider_try + 1, PROVIDER_RESUMES,
             )
             for f in (sd.prompt, sd.stdout, sd.stderr):
                 if f.exists():
                     f.rename(f.with_name(f"{f.stem}.{_provider_try}{f.suffix}"))
             time.sleep(wait)
-            return _run_codex(
-                run,
-                cwd,
-                job_prompt,
-                resume=resume,
-                _provider_try=_provider_try + 1,
-                _start_try=_start_try,
-            )
+            return _run_codex(run, cwd, job_prompt, resume=resume, _provider_try=_provider_try + 1,
+                              _start_try=_start_try)
         run.meta["failure_type"] = failure_type
         errors = [
             line for line in result.stderr.splitlines() if line.startswith("ERROR:")
@@ -1509,9 +1414,7 @@ def _checked_output(agent_error: AgentSessionError | None):
         raise
 
 
-def _provider_wait(
-    failure_type: str, n: int, gate: rate_gate.RateGate | None = None
-) -> float:
+def _provider_wait(failure_type: str, n: int, gate: rate_gate.RateGate | None = None) -> float:
     """Delay before the n-th retry of a provider refusal; a rate refusal also cools down every
     session on the same provider/model gate."""
     if not RATE_ROBUST:
@@ -1614,9 +1517,7 @@ class CodexAgent:
         if CODEX_DRIVER == "sdk":
             cmd = _session_cmd(run, cwd, resume=resume)
             env["CODEX_BIN"] = str(_codex_bin() if local is None else _codex_bin(local))
-            env["EVOLVE_CODEX_OVERRIDES"] = "\n".join(
-                _provider_overrides(local) + extra
-            )
+            env["EVOLVE_CODEX_OVERRIDES"] = "\n".join(_provider_overrides(local) + extra)
         else:
             cmd = _codex_cmd(cwd, run.meta["model"], resume=resume, local=local)
             if extra:
@@ -1701,9 +1602,7 @@ class ClaudeCodeAgent:
         run.meta.setdefault("lanes", []).append(lane)
         layout.write_json_atomic(sd.meta, run.meta)
         log.info("%s: claude lane %s", sd.path, lane)
-        env = _claude_env(
-            Path(run.meta.get("claude_config_dir") or sd.codex_home), lane
-        )
+        env = _claude_env(Path(run.meta.get("claude_config_dir") or sd.codex_home), lane)
         # A resume names the thread the caller wants continued; a fresh
         # session names the one this record was stamped with.
         cmd = _claude_cmd(
@@ -1837,7 +1736,9 @@ def _prepare_package(pkg: Path, task: dict) -> dict:
     (pkg / "run").mkdir(exist_ok=True)
     (pkg / "run" / "result-cache.json").unlink(missing_ok=True)
     fmap = ev.file_map(task)
-    _write_seed_literals(pkg, fmap["test_state_py"], require_growth=False)
+    _write_seed_literals(
+        pkg, fmap["test_state_py"], require_growth=False
+    )
     _write_resources(pkg, task)
     _write_pretest(pkg, task)
     shutil.copy2(SPEC, pkg / "AGENTS.md")
@@ -2026,9 +1927,7 @@ def _sandbox_boot(pkg: Path) -> None:
 def _sandbox_down(pkg: Path) -> None:
     """Delete the container a session left running. Best effort."""
     state = pkg / "run" / "sandbox.json"
-    spare = (
-        pkg / "run" / "spare.json"
-    ).exists()  # EVOLVE_SANDBOX_SPARE: `down` also deletes the spare
+    spare = (pkg / "run" / "spare.json").exists()  # EVOLVE_SANDBOX_SPARE: `down` also deletes the spare
     if not state.exists() and not spare:
         return
     try:
@@ -2357,8 +2256,6 @@ VERIFIER_AUTHOR = os.environ.get("SWE_VERIFIER_AUTHOR", "blind")
 def independent_probes() -> bool:
     """Read when a rewrite runs, so a test or a caller can set it per process."""
     return os.environ.get("EVOLVE_INDEPENDENT_PROBES", "1") != "0"
-
-
 VERIFIER_SPEC = Path(__file__).resolve().parent / "agents" / "verifier_author.md"
 # Hide author-only files; run metadata is filtered separately in _blind_layout.
 HIDDEN_FROM_VERIFIER = (
@@ -2395,11 +2292,7 @@ _budget_cache: dict = {"at": 0.0, "sec": 0.0, "why": ""}
 def _step_starts(run_dir: Path) -> list[float]:
     """First timestamp per training step in the controller's structured log."""
     first: dict[int, float] = {}
-    for f in sorted(
-        (run_dir / "trainer" / "structured_logs").glob(
-            "rl_controller.global_rank_0.*.jsonl"
-        )
-    ):
+    for f in sorted((run_dir / "trainer" / "structured_logs").glob("rl_controller.global_rank_0.*.jsonl")):
         try:
             with f.open() as fh:
                 for line in fh:
@@ -2408,12 +2301,7 @@ def _step_starts(run_dir: Path) -> list[float]:
                     except ValueError:
                         continue
                     step, t = d.get("step"), d.get("time")
-                    if (
-                        isinstance(step, int)
-                        and step > 0
-                        and t is not None
-                        and step not in first
-                    ):
+                    if isinstance(step, int) and step > 0 and t is not None and step not in first:
                         first[step] = float(t)
         except OSError:
             continue
@@ -2432,10 +2320,8 @@ def rewrite_budget_sec(
     # A node-local round snapshots this with an explicit root before it starts
     # workers. Calls from an active rewrite pass no root and must use that
     # snapshot rather than returning to remote storage mid-session.
-    if (
-        not refresh
-        and _budget_cache["sec"]
-        and (root is None or now - _budget_cache["at"] < 600)
+    if not refresh and _budget_cache["sec"] and (
+        root is None or now - _budget_cache["at"] < 600
     ):
         return _budget_cache["sec"]
     root = root or layout.Root.from_env()
@@ -2466,9 +2352,7 @@ def rewrite_deadline(rewrite: layout.RewriteDir) -> RewriteDeadline:
     try:
         started_at = layout.parse_stamp(rewrite.path.name.split("--")[0])
     except (ValueError, IndexError) as error:
-        raise ValueError(
-            f"rewrite path has no valid timestamp: {rewrite.path}"
-        ) from error
+        raise ValueError(f"rewrite path has no valid timestamp: {rewrite.path}") from error
     budget_sec = rewrite_budget_sec()
     return RewriteDeadline(
         started_at=started_at,
@@ -2493,8 +2377,7 @@ def _session_timeout(
 # built from the student's own attempts mostly produced decoys, a record to pick,
 # or an input edge case with a tiny solution change; this one grounds the change
 # in a real upstream artifact far more often.
-_REAL_HARDER_GUIDANCE = (
-    """These tasks train an agent for real terminal work, the
+_REAL_HARDER_GUIDANCE = """These tasks train an agent for real terminal work, the
 kind Terminal-Bench measures: building, configuring, debugging and repairing
 real software, recovering data in real formats, applying a known algorithm under
 a real constraint. A harder task needs more of that work or deeper knowledge of
@@ -2570,14 +2453,8 @@ way a user would, in a sentence or two -- the goal and the deliverable. Do not
 list the pitfalls; the agent meets them as error messages, logs and behavior
 in the environment, the way the real software presents them.
 
-The student has """
-    + str(so.STUDENT_SECONDS)
-    + """ seconds of wall clock, """
-    + str(so.STUDENT_TURNS)
-    + """ turns
-and a """
-    + f"{so.STUDENT_CONTEXT:,}"
-    + """-token context per attempt, and generating its own
+The student has """ + str(so.STUDENT_SECONDS) + """ seconds of wall clock, """ + str(so.STUDENT_TURNS) + """ turns
+and a """ + f"{so.STUDENT_CONTEXT:,}" + """-token context per attempt, and generating its own
 turns takes most of that time: in measured attempts its commands ran for about 100
 seconds in total. So the reference solution's commands, as `./sandbox check`
 times them, stay well under 300 seconds, and anything slow that is not the
@@ -2602,7 +2479,6 @@ difficulty that fits this task can be reproduced here, write
 `GIVE UP: no-real-difficulty — <what you searched and why it did not fit>` and
 stop.
 """
-)
 
 _CALIBRATION_GUIDANCE = (
     """The previous simplification now has all attempts passing.
@@ -2673,12 +2549,9 @@ def _calibration_guidance(solved: int, attempts: int) -> str:
     with the deployment's extra rules (so.extra_guidance) after it."""
     if solved >= attempts:
         return _CALIBRATION_GUIDANCE + so.extra_guidance()
-    return (
-        _CALIBRATION_GUIDANCE.replace(
-            _ALL_PASSING, _PARTIAL_PASSING.format(solved=solved, attempts=attempts), 1
-        )
-        + so.extra_guidance()
-    )
+    return _CALIBRATION_GUIDANCE.replace(
+        _ALL_PASSING, _PARTIAL_PASSING.format(solved=solved, attempts=attempts), 1
+    ) + so.extra_guidance()
 
 
 _HARDER_JOB = """This task was solved {solved} of {attempts} attempts and met the
@@ -2921,11 +2794,7 @@ def _require_harder_expected(
     path = pkg / "run" / "hardening.md"
 
     def read() -> str | None:
-        return (
-            so.harder_expected(path.read_text(errors="replace"))
-            if path.is_file()
-            else None
-        )
+        return so.harder_expected(path.read_text(errors="replace")) if path.is_file() else None
 
     if (expected := read()) is not None:
         return expected
@@ -2933,10 +2802,7 @@ def _require_harder_expected(
     timeout = _session_timeout(deadline, "harder expected repair")
     with session(rewrite, "declaration", timeout=timeout, resumes=author) as run:
         _run_codex(
-            run,
-            pkg,
-            _HARDER_EXPECTED_JOB + _budget(timeout),
-            resume=_session_id(author),
+            run, pkg, _HARDER_EXPECTED_JOB + _budget(timeout), resume=_session_id(author)
         )
     _check_verdict(pkg)
     if _probe_hashes(pkg, ("run", "traces")) != before:
@@ -2952,16 +2818,12 @@ for _old, _new in harder_work.MODEST_REPLACEMENTS:
     assert _old in _REAL_HARDER_GUIDANCE, _old
 
 
-def _harder_work_text(
-    job_text: str, stats: dict | None, target: dict | None, attempts: int
-) -> str:
+def _harder_work_text(job_text: str, stats: dict | None, target: dict | None, attempts: int) -> str:
     """A harder job with the measured work target in place of the "modest
     step" sizing; unchanged when neither flag gave this rewrite a target."""
     if target is None or stats is None:
         return job_text
-    return harder_work.drop_modest(job_text) + harder_work.prompt_block(
-        stats, target, attempts
-    )
+    return harder_work.drop_modest(job_text) + harder_work.prompt_block(stats, target, attempts)
 
 
 _HARDER_WORK_JOB = """The caller cannot read your work estimate: `run/hardening.md`
@@ -2985,11 +2847,7 @@ def _require_harder_work(
     path = pkg / "run" / "hardening.md"
 
     def read() -> int | None:
-        return (
-            harder_work.declared_work(path.read_text(errors="replace"))
-            if path.is_file()
-            else None
-        )
+        return harder_work.declared_work(path.read_text(errors="replace")) if path.is_file() else None
 
     if (work := read()) is not None:
         return work
@@ -3411,7 +3269,9 @@ def _repair_probe_contract(
     is asking the session that wrote the other six."""
     sid = _session_id(vsession)
     timeout = _session_timeout(deadline, "probe contract repair")
-    with session(rewrite, "probe-contract", timeout=timeout, resumes=vsession) as run:
+    with session(
+        rewrite, "probe-contract", timeout=timeout, resumes=vsession
+    ) as run:
         _run_codex(
             run,
             vsession.package,
@@ -3499,9 +3359,7 @@ def _author_independent_probes(
         # file, an edit while trying a control) is undone below, not fatal.
         pristine = run.dir.package.with_name("package.pristine")
         shutil.rmtree(pristine, ignore_errors=True)
-        shutil.copytree(
-            probe, pristine, symlinks=True, ignore=shutil.ignore_patterns("run")
-        )
+        shutil.copytree(probe, pristine, symlinks=True, ignore=shutil.ignore_patterns("run"))
         try:
             _run_codex(
                 run,
@@ -3527,29 +3385,26 @@ def _author_independent_probes(
             else:
                 target.unlink(missing_ok=True)
         if changed:
-            log.warning(
-                "independent probe author changed files outside run/, restored: %s",
-                ", ".join(changed),
-            )
+            log.warning("independent probe author changed files outside run/, restored: %s", ", ".join(changed))
             run.meta["restored_outside_run"] = changed
         shutil.rmtree(pristine, ignore_errors=True)
         if _no_changed_requirement(probe):
-            layout.write_json_atomic(
-                pointer,
-                {
-                    "package": str(probe),
-                    "skipped": "no changed requirement",
-                    "controls_sha256": _probe_hashes(probe / "run/verifier-probes"),
-                },
-            )
+            layout.write_json_atomic(pointer, {
+                "package": str(probe), "skipped": "no changed requirement",
+                "controls_sha256": _probe_hashes(probe / "run/verifier-probes"),
+            })
             return
         try:
             load_probe_contract(probe)
         except SemanticProbeContract as error:
             if not allow_repair:
                 raise
-            log.info("independent probe contract mismatch, resuming author: %s", error)
-            repair = _repair_probe_contract(rewrite, run.dir, str(error), deadline)
+            log.info(
+                "independent probe contract mismatch, resuming author: %s", error
+            )
+            repair = _repair_probe_contract(
+                rewrite, run.dir, str(error), deadline
+            )
             if _probe_hashes(probe, ("run",)) != before:
                 raise RuntimeError(
                     "Independent probe contract repair changed public task files"
@@ -3565,12 +3420,9 @@ def _author_independent_probes(
                 ) from repeated
     dropped = _scope_cases(probe, previous) if previous else []
     record = {"package": str(probe), "scoped_out": dropped}
-    if (
-        dropped
-        and not json.loads((probe / "run/verifier-probes/contract.json").read_text())[
-            "cases"
-        ]
-    ):
+    if dropped and not json.loads(
+        (probe / "run/verifier-probes/contract.json").read_text()
+    )["cases"]:
         record["skipped"] = "every case quotes a clause the revision kept"
     record["controls_sha256"] = _probe_hashes(probe / "run/verifier-probes")
     layout.write_json_atomic(pointer, record)
@@ -3635,19 +3487,11 @@ def _instruction_diff_text(before: Path, after: Path) -> str:
         return ""
     if old == new:
         return "\nThe public instruction did not change in this revision.\n"
-    diff = "".join(
-        difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            "previous/instruction.md",
-            "instruction.md",
-        )
-    )
-    return (
-        "\nThe public instruction changed in this revision:\n\n```diff\n"
-        + diff
-        + "```\n"
-    )
+    diff = "".join(difflib.unified_diff(
+        old.splitlines(keepends=True), new.splitlines(keepends=True),
+        "previous/instruction.md", "instruction.md",
+    ))
+    return "\nThe public instruction changed in this revision:\n\n```diff\n" + diff + "```\n"
 
 
 _LAYOUT_RUN_INPUTS = (
@@ -3686,13 +3530,17 @@ def _replay_inputs(vpkg: Path, probe: Path) -> tuple[dict, dict] | None:
             link = os.readlink(path) if path.is_symlink() else None
             if path.is_file():
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                files[str(rel_dir / name)] = (digest, path.stat().st_mode & 0o111, link)
+                files[str(rel_dir / name)] = (
+                    digest, path.stat().st_mode & 0o111, link
+                )
             elif link is not None:
                 files[str(rel_dir / name)] = (None, None, link)
     return files, _probe_hashes(probe / "run/verifier-probes")
 
 
-def _replay_independent(vpkg: Path, probe: Path, deadline: RewriteDeadline) -> None:
+def _replay_independent(
+    vpkg: Path, probe: Path, deadline: RewriteDeadline
+) -> None:
     """Replay the probe author's controls against the verifier's package in a
     fresh copy. Raises SemanticProbeMisses when a control is graded against
     its declared expectation."""
@@ -3793,10 +3641,7 @@ def _independent_verifier(
         )
     probe = Path(json.loads(pointer.read_text())["package"])
     if json.loads(pointer.read_text()).get("skipped"):
-        log.info(
-            "independent controls not replayed: %s",
-            json.loads(pointer.read_text())["skipped"],
-        )
+        log.info("independent controls not replayed: %s", json.loads(pointer.read_text())["skipped"])
         return
 
     controls_sha256 = json.loads(pointer.read_text())["controls_sha256"]
@@ -3866,14 +3711,10 @@ def _instruction_change_note(before: Path, after: Path) -> str:
         return ""
     if old == new:
         return ""
-    diff = "".join(
-        difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            "previous/instruction.md",
-            "instruction.md",
-        )
-    )
+    diff = "".join(difflib.unified_diff(
+        old.splitlines(keepends=True), new.splitlines(keepends=True),
+        "previous/instruction.md", "instruction.md",
+    ))
     return (
         "\nThe public instruction changed in this revision:\n\n```diff\n"
         + diff
@@ -3951,9 +3792,7 @@ def _blind_verifier(
             # that already checks them, are then unchanged.
             withdrawal_ok = task.get("_harder_mode") == "student"
             guidance_ok = (
-                bool(task.get("_calibration"))
-                or "_simplify_hint" in task
-                or withdrawal_ok
+                bool(task.get("_calibration")) or "_simplify_hint" in task or withdrawal_ok
             )
             if task.get("_calibration"):
                 prompt += (
@@ -3975,19 +3814,15 @@ def _blind_verifier(
                 )
             # The probe author sees the public task copy, never the verifier's
             # changing package. Its controls replay only after both authors finish.
-            probe_future = (
-                pool.submit(
-                    _author_independent_probes,
-                    rewrite,
-                    pkg,
-                    run.dir.path / "independent-probes.json",
-                    deadline=deadline,
-                    # Without a seed dir seed_pkg is this revision itself: nothing to scope by.
-                    previous=seed_pkg if task.get("_seed_dir") else None,
-                )
-                if independent_probes()
-                else None
-            )
+            probe_future = pool.submit(
+                _author_independent_probes,
+                rewrite,
+                pkg,
+                run.dir.path / "independent-probes.json",
+                deadline=deadline,
+                # Without a seed dir seed_pkg is this revision itself: nothing to scope by.
+                previous=seed_pkg if task.get("_seed_dir") else None,
+            ) if independent_probes() else None
             try:
                 _run_codex(run, vpkg, prompt)
             finally:
@@ -3995,13 +3830,9 @@ def _blind_verifier(
         _check_verdict(vpkg)
         sessions_done = time.monotonic()
         cancel_early = threading.Event()
-        early = (
-            pool.submit(
-                _early_independent_replay, probe_future, run.dir, deadline, cancel_early
-            )
-            if probe_future
-            else None
-        )
+        early = pool.submit(
+            _early_independent_replay, probe_future, run.dir, deadline, cancel_early
+        ) if probe_future else None
         try:
             _verify_original_probes(run.dir, rewrite, deadline)
         except BaseException:
@@ -4041,13 +3872,10 @@ def _refresh_blind_package(pkg: Path, vpkg: Path) -> str:
     AGENTS.md and sandbox stay), with the run inputs, the reported defects and
     the quoted checked behaviours. Returns the prompt text naming what moved."""
     keep = set(HIDDEN_FROM_VERIFIER) | {"tests", "run"}
-    before_instruction = (
-        (vpkg / "instruction.md").read_text(errors="replace")
-        if (vpkg / "instruction.md").is_file()
-        else ""
-    )
+    before_instruction = (vpkg / "instruction.md").read_text(errors="replace") if (
+        vpkg / "instruction.md"
+    ).is_file() else ""
     before = _probe_hashes(vpkg, tuple(keep))
-
     def remove(path: Path) -> None:
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
@@ -4071,9 +3899,7 @@ def _refresh_blind_package(pkg: Path, vpkg: Path) -> str:
         if (pkg / "run" / name).is_file():
             shutil.copy2(pkg / "run" / name, vpkg / "run" / name)
     after = _probe_hashes(vpkg, tuple(keep))
-    moved = sorted(
-        n for n in before.keys() | after.keys() if before.get(n) != after.get(n)
-    )
+    moved = sorted(n for n in before.keys() | after.keys() if before.get(n) != after.get(n))
     note = ""
     if moved:
         note = (
@@ -4081,22 +3907,18 @@ def _refresh_blind_package(pkg: Path, vpkg: Path) -> str:
             "This package now holds the task as it stands; these public files "
             "changed: " + ", ".join(moved) + ". Grade the task as it now reads.\n"
         )
-        after_instruction = (
-            (vpkg / "instruction.md").read_text(errors="replace")
-            if (vpkg / "instruction.md").is_file()
-            else ""
-        )
+        after_instruction = (vpkg / "instruction.md").read_text(errors="replace") if (
+            vpkg / "instruction.md"
+        ).is_file() else ""
         if after_instruction != before_instruction:
             note += (
                 "\n```diff\n"
-                + "".join(
-                    difflib.unified_diff(
-                        before_instruction.splitlines(keepends=True),
-                        after_instruction.splitlines(keepends=True),
-                        "instruction.md (when you wrote your verifier)",
-                        "instruction.md",
-                    )
-                )
+                + "".join(difflib.unified_diff(
+                    before_instruction.splitlines(keepends=True),
+                    after_instruction.splitlines(keepends=True),
+                    "instruction.md (when you wrote your verifier)",
+                    "instruction.md",
+                ))
                 + "```\n"
             )
     (vpkg / "run" / "reported-defects.json").unlink(missing_ok=True)
@@ -4136,7 +3958,9 @@ def _blind_repair(
     _check_verdict(vpkg)
     _verify_original_probes(vsession, rewrite, deadline)
     if independent_probes():
-        _independent_verifier(rewrite, vsession, allow_repair=False, deadline=deadline)
+        _independent_verifier(
+            rewrite, vsession, allow_repair=False, deadline=deadline
+        )
     before = (pkg / _verifier_on_disk(pkg, seed_rel)).read_text()
     return _take_verifier(vpkg, pkg, _verifier_on_disk(pkg, seed_rel), before)
 
@@ -4326,12 +4150,8 @@ def restore_original_verifier(pkg: Path, seed: Path) -> None:
 # cooldowns. EVOLVE_RATE_STARTS_PER_MIN (default 30; 0 = no pacing, cooldown only) is per gate.
 # EVOLVE_RATE_GATE_FILE forces one shared file for every model (the pre-split behaviour).
 RATE_ROBUST = os.environ.get("EVOLVE_RATE_ROBUST", "0") == "1"
-PROVIDER_RESUMES = int(
-    os.environ.get("EVOLVE_PROVIDER_RESUMES", "8" if RATE_ROBUST else "0")
-)
-PROVIDER_RESUME_SEC = int(
-    os.environ.get("EVOLVE_PROVIDER_RESUME_SEC", "30" if RATE_ROBUST else "120")
-)
+PROVIDER_RESUMES = int(os.environ.get("EVOLVE_PROVIDER_RESUMES", "8" if RATE_ROBUST else "0"))
+PROVIDER_RESUME_SEC = int(os.environ.get("EVOLVE_PROVIDER_RESUME_SEC", "30" if RATE_ROBUST else "120"))
 PROVIDER_RESUME_MAX_SEC = 900
 # EVOLVE_CLI_START_RETRY (default off): a CLI that exits while setting up its CA trust ("... CA trust: ... during
 # certificate isolation") has done no work; the same job starts again in place, at most CLI_START_RETRIES times,
@@ -4350,18 +4170,11 @@ def _rate_gate(model: str) -> rate_gate.RateGate | None:
     """The gate of this session's provider/model, or None when EVOLVE_RATE_ROBUST is off."""
     if not RATE_ROBUST:
         return None
-    path = (
-        Path(RATE_GATE_FILE)
-        if RATE_GATE_FILE
-        else rate_gate.gate_path(RATE_GATE_DIR, os.getuid(), EVOLVE_AGENT, model)
-    )
+    path = Path(RATE_GATE_FILE) if RATE_GATE_FILE else rate_gate.gate_path(RATE_GATE_DIR, os.getuid(), EVOLVE_AGENT, model)
     with _rate_gates_lock:
         if path not in _rate_gates:
-            _rate_gates[path] = rate_gate.RateGate(
-                path, starts_per_min=RATE_STARTS_PER_MIN
-            )
+            _rate_gates[path] = rate_gate.RateGate(path, starts_per_min=RATE_STARTS_PER_MIN)
         return _rate_gates[path]
-
 
 _PROVIDER_RESUME_JOB = """The model provider cut your session off ({failure}); nothing
 you did caused it. Every file is as you left it. Continue the task from where
@@ -4458,13 +4271,8 @@ def _reported_defects(pkg: Path, vpkg: Path) -> str:
         return ""
     if not repairs:
         return ""
-    (vpkg / "run" / "reported-defects.json").write_text(
-        json.dumps(
-            [{"defect": r["defect"], "evidence": r["evidence"]} for r in repairs],
-            indent=1,
-        )
-        + "\n"
-    )
+    (vpkg / "run" / "reported-defects.json").write_text(json.dumps(
+        [{"defect": r["defect"], "evidence": r["evidence"]} for r in repairs], indent=1) + "\n")
     return (
         "\n\nREPORTED DEFECTS. `run/reported-defects.json` lists defects the "
         "task's author found in the inherited task, each with evidence from the "
@@ -4531,10 +4339,7 @@ def _checked_behaviours(pkg: Path, vpkg: Path) -> str:
         entry = {"behaviour": entry["behaviour"], "quote": entry.get("quote", "")}
         (kept if _quoted_in(entry["quote"], instruction) else dropped).append(entry)
     if dropped:
-        log.info(
-            "checked behaviours with no quote in instruction.md, not passed on: %d",
-            len(dropped),
-        )
+        log.info("checked behaviours with no quote in instruction.md, not passed on: %d", len(dropped))
         dropped_path.write_text(json.dumps(dropped, indent=1) + "\n")
     if not kept:
         return ""
@@ -4574,9 +4379,7 @@ def _read_repairs(pkg: Path) -> list[dict]:
     for repair in repairs:
         for key in ("defect", "evidence", "change"):
             if not isinstance(repair, dict) or not str(repair.get(key) or "").strip():
-                raise ValueError(
-                    f"each repair in run/repair.json needs a nonempty {key}"
-                )
+                raise ValueError(f"each repair in run/repair.json needs a nonempty {key}")
         if repair.get("kind") not in REPAIR_KINDS:
             raise ValueError(
                 f"each repair in run/repair.json needs a kind, one of {', '.join(REPAIR_KINDS)}"
@@ -4612,12 +4415,7 @@ def _easier_budget_brief() -> bool:
 
 def _budget_brief(traces: Path) -> str:
     """The brief, or "" when fewer than half the scored attempts ended at a limit."""
-    reasons, turns, out_by_cmd, whole_writes = (
-        collections.Counter(),
-        [],
-        collections.Counter(),
-        [],
-    )
+    reasons, turns, out_by_cmd, whole_writes = collections.Counter(), [], collections.Counter(), []
     for path in sorted(traces.glob("attempt-*.jsonl")):
         try:
             lines = path.read_text(errors="replace").splitlines()
@@ -4637,9 +4435,7 @@ def _budget_brief(traces: Path) -> str:
                 continue
             n += 1
             raw = t.get("keystrokes") or ""
-            keys = (
-                "".join(map(str, raw)) if isinstance(raw, list) else str(raw)
-            ).strip()
+            keys = ("".join(map(str, raw)) if isinstance(raw, list) else str(raw)).strip()
             first = keys.splitlines()[0][:70] if keys else "(no command)"
             out_by_cmd[first] += len(str(t.get("output") or ""))
             for m in re.finditer(r"cat\s*>\s*(\S+)\s*<<", keys):
@@ -4650,9 +4446,7 @@ def _budget_brief(traces: Path) -> str:
     limited = sum(reasons[r] for r in _BUDGET_LIMITS)
     if not scored or limited / scored < 0.5:
         return ""
-    consumers = "\n".join(
-        f"  {chars:>8,}  {cmd}" for cmd, chars in out_by_cmd.most_common(5)
-    )
+    consumers = "\n".join(f"  {chars:>8,}  {cmd}" for cmd, chars in out_by_cmd.most_common(5))
     rewrites = ""
     if whole_writes and statistics.median(whole_writes) >= 2:
         rewrites = (
@@ -4660,12 +4454,10 @@ def _budget_brief(traces: Path) -> str:
             f"(heredoc rewrites after each failed run).\n"
         )
     return _BUDGET_BRIEF.format(
-        limited=limited,
-        scored=scored,
+        limited=limited, scored=scored,
         reasons=", ".join(f"{k} {v}" for k, v in reasons.most_common()),
         turns=int(statistics.median(turns)) if turns else 0,
-        consumers=consumers,
-        rewrites=rewrites,
+        consumers=consumers, rewrites=rewrites,
     )
 
 
@@ -4724,9 +4516,7 @@ def _loop_brief(traces: Path) -> str:
             if not isinstance(t, dict) or "turn" not in t:
                 continue
             raw = t.get("keystrokes") or ""
-            keys = (
-                "".join(map(str, raw)) if isinstance(raw, list) else str(raw)
-            ).strip()
+            keys = ("".join(map(str, raw)) if isinstance(raw, list) else str(raw)).strip()
             cmds.append(keys[:80])
             for m in re.finditer(r"cat\s*>\s*(\S+)\s*<<", keys):
                 writes[m.group(1)] += 1
@@ -4748,8 +4538,7 @@ def _loop_brief(traces: Path) -> str:
     if not scored or limited / scored < 0.5 or not turns:
         return ""
     return _LOOP_BRIEF.format(
-        limited=limited,
-        scored=scored,
+        limited=limited, scored=scored,
         reasons=", ".join(f"{k} {v}" for k, v in reasons.most_common()),
         turns=int(statistics.median(turns)),
         repeat=statistics.median(repeats),
@@ -4800,14 +4589,10 @@ def _failing_checks_brief(traces: Path) -> str:
             continue
         if head.get("finish_reason") not in _BUDGET_LIMITS:
             submitted += 1
-        tail = str(
-            ((head.get("verifier") or {}).get("shadow") or {}).get("output_tail") or ""
-        )
+        tail = str(((head.get("verifier") or {}).get("shadow") or {}).get("output_tail") or "")
         p = re.search(r"(\d+) passed", tail)
         n_fail = re.search(r"(\d+) failed", tail)
-        p, n_fail = (int(p.group(1)) if p else 0), (
-            int(n_fail.group(1)) if n_fail else 0
-        )
+        p, n_fail = (int(p.group(1)) if p else 0), (int(n_fail.group(1)) if n_fail else 0)
         if p + n_fail >= 4 and n_fail and p / (p + n_fail) >= 0.75:
             near += 1
         for name in set(re.findall(r"FAILED \S+::(test_\w+)", tail)):
@@ -4816,16 +4601,10 @@ def _failing_checks_brief(traces: Path) -> str:
         return ""
     # EVOLVE_EASIER_FAILING_CHECKS_ALL=1: the brief whenever attempts failed checks, not only on
     # submit-bound or near-miss tasks (the fcb trigger); default off keeps the trigger.
-    if (
-        os.environ.get("EVOLVE_EASIER_FAILING_CHECKS_ALL", "0") != "1"
-        and submitted / scored < 0.5
-        and not near
-    ):
+    if os.environ.get("EVOLVE_EASIER_FAILING_CHECKS_ALL", "0") != "1" and submitted / scored < 0.5 and not near:
         return ""
     checks = "\n".join(f"  {k:>3}  {name}" for name, k in fails.most_common(6))
-    return _FAILING_CHECKS_BRIEF.format(
-        submitted=submitted, scored=scored, near=near, checks=checks
-    )
+    return _FAILING_CHECKS_BRIEF.format(submitted=submitted, scored=scored, near=near, checks=checks)
 
 
 def _trace_counts(traces: Path) -> tuple[int, int] | None:
@@ -4870,10 +4649,8 @@ HISTORY_OUTCOMES_POINTER = (
 
 def history_outcome_only() -> bool:
     """EVOLVE_HISTORY_OUTCOME_ONLY=1, which takes effect only together with EVOLVE_NO_HISTORY=1."""
-    return (
-        os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
-        and os.environ.get("EVOLVE_HISTORY_OUTCOME_ONLY", "0") == "1"
-    )
+    return (os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
+            and os.environ.get("EVOLVE_HISTORY_OUTCOME_ONLY", "0") == "1")
 
 
 # EVOLVE_HISTORY_HARDER (with EVOLVE_NO_HISTORY; default off): a "harder" rewrite gets the full history,
@@ -4889,28 +4666,22 @@ def no_history_for(job: str | None) -> bool:
 def easier_outcome_fact() -> bool:
     """EVOLVE_EASIER_OUTCOME_FACT=1, which takes effect only together with EVOLVE_NO_HISTORY=1
     (evolve_ondella.easier_outcome_fact adds the warning and the conflict check)."""
-    return (
-        os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
-        and os.environ.get("EVOLVE_EASIER_OUTCOME_FACT", "0") == "1"
-    )
+    return (os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
+            and os.environ.get("EVOLVE_EASIER_OUTCOME_FACT", "0") == "1")
 
 
 def harder_help_diff() -> bool:
     """EVOLVE_HARDER_HELP_DIFF=1, which takes effect only together with EVOLVE_NO_HISTORY=1
     (evolve_ondella.harder_help_diff adds the warning and the conflict check)."""
-    return (
-        os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
-        and os.environ.get("EVOLVE_HARDER_HELP_DIFF", "0") == "1"
-    )
+    return (os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
+            and os.environ.get("EVOLVE_HARDER_HELP_DIFF", "0") == "1")
 
 
 def harder_decisive_help() -> bool:
     """EVOLVE_HARDER_DECISIVE_HELP=1, which takes effect only together with EVOLVE_NO_HISTORY=1
     (evolve_ondella.harder_decisive_help adds the warning and the conflict check)."""
-    return (
-        os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
-        and os.environ.get("EVOLVE_HARDER_DECISIVE_HELP", "0") == "1"
-    )
+    return (os.environ.get("EVOLVE_NO_HISTORY", "0") == "1"
+            and os.environ.get("EVOLVE_HARDER_DECISIVE_HELP", "0") == "1")
 
 
 def history_outcomes_staged(traces: Path) -> bool:
@@ -4977,21 +4748,14 @@ def evolve_agentic(
     then. ``timings`` collects per-stage wall seconds.
     """
     if job in ("harder", "easier") and os.environ.get("EVOLVE_REWRITER", "") in (
-        "v2new",
-        "v2new1",
-        "opus_short",
+        "v2new", "v2new1", "opus_short"
     ):
         # The from-scratch rewriter (rewriter_v2new.py); unset, A0 below.
         import rewriter_v2new
 
         return rewriter_v2new.evolve(
-            rewrite,
-            task,
-            job,
-            observed=observed,
-            deadline=deadline,
-            handoff=handoff,
-            timings=timings,
+            rewrite, task, job, observed=observed, deadline=deadline,
+            handoff=handoff, timings=timings,
         )
     _require_codex()
     deadline = deadline or rewrite_deadline(rewrite)
@@ -5038,75 +4802,50 @@ def evolve_agentic(
             secs_budget=so.STUDENT_SECONDS,
             context_tokens=so.STUDENT_CONTEXT,
         )
-        work_target = harder_work.target(
-            work_stats, harder_work.lineage_misses(rewrite.traces)
-        )
+        work_target = harder_work.target(work_stats, harder_work.lineage_misses(rewrite.traces))
         if work_target is not None:
             (pkg / "run" / "parent_work.json").write_text(
-                json.dumps({"stats": work_stats, "target": work_target}, indent=2)
-                + "\n"
+                json.dumps({"stats": work_stats, "target": work_target}, indent=2) + "\n"
             )
             seed_file = pkg / "run" / "seed_size.json"
             if seed_file.is_file():
                 seed_file.write_text(
-                    json.dumps(
-                        {**json.loads(seed_file.read_text()), **work_target["caps"]}
-                    )
-                    + "\n"
+                    json.dumps({**json.loads(seed_file.read_text()), **work_target["caps"]}) + "\n"
                 )
-    caps = (
-        work_target["caps"]
-        if work_target is not None
-        else {
-            "max_added": ts.MAX_ADDED,
-            "max_added_asserts": ts.MAX_ADDED_ASSERTS,
-        }
-    )
+    caps = work_target["caps"] if work_target is not None else {
+        "max_added": ts.MAX_ADDED, "max_added_asserts": ts.MAX_ADDED_ASSERTS,
+    }
     # A plan of instruction-only interventions changes no requirement: the
     # original's verifier is the version's, never one rewritten for it.
-    keep_verifier = job == "easier" and plan_is_instruction_only(
-        task.get("_intervention_plan")
-    )
-    blind = (
-        job in ("harder", "easier") and VERIFIER_AUTHOR == "blind" and not keep_verifier
-    )
+    keep_verifier = job == "easier" and plan_is_instruction_only(task.get("_intervention_plan"))
+    blind = job in ("harder", "easier") and VERIFIER_AUTHOR == "blind" and not keep_verifier
     prompt = (
         {
-            "harder": _harder_work_text(
-                _harder_aim(
-                    (_HARDER_JOB_BLIND if blind else _HARDER_JOB).format(
-                        solved=solved,
-                        attempts=attempts_n,
-                        guidance=_calibration_guidance(solved, attempts_n)
-                        if calibration
-                        else _REAL_HARDER_GUIDANCE.replace(
-                            "Your shell has network access",
-                            "Search with your web tool to find candidate sources. Your shell "
-                            "also has network access",
-                        )
-                        # "disabled" is a codex web_search value too: no tool, so no instruction to use it.
-                        if WEB_SEARCH not in ("", "disabled")
-                        else _REAL_HARDER_GUIDANCE,
-                        seed_lines=seed_size["solution_lines"],
-                        seed_asserts=seed_size["verifier_asserts"],
-                        growth_bound=(
-                            "The reference solution may stay the same length or shrink, "
-                            f"and may grow by at most {caps['max_added']} non-comment lines. "
-                            "Do not add code to meet a minimum length."
-                        ),
-                        max_asserts=caps["max_added_asserts"],
-                    ),
-                    attempts_n,
+            "harder": _harder_work_text(_harder_aim((_HARDER_JOB_BLIND if blind else _HARDER_JOB).format(
+                solved=solved,
+                attempts=attempts_n,
+                guidance=_calibration_guidance(solved, attempts_n)
+                if calibration
+                else _REAL_HARDER_GUIDANCE.replace(
+                    "Your shell has network access",
+                    "Search with your web tool to find candidate sources. Your shell "
+                    "also has network access",
+                )
+                # "disabled" is a codex web_search value too: no tool, so no instruction to use it.
+                if WEB_SEARCH not in ("", "disabled")
+                else _REAL_HARDER_GUIDANCE,
+                seed_lines=seed_size["solution_lines"],
+                seed_asserts=seed_size["verifier_asserts"],
+                growth_bound=(
+                    "The reference solution may stay the same length or shrink, "
+                    f"and may grow by at most {caps['max_added']} non-comment lines. "
+                    "Do not add code to meet a minimum length."
                 ),
-                work_stats,
-                work_target,
-                attempts_n,
-            )
+                max_asserts=caps["max_added_asserts"],
+            ), attempts_n), work_stats, work_target, attempts_n)
             + _HARDER_REPAIR_NOTE
             + (_UNSOLVED_HARDER_NOTE if task.get("_unsolved") else ""),
-            "easier": (
-                _PLAN_JOB if task.get("_intervention_plan") else _EASIER_JOB
-            ).format(
+            "easier": (_PLAN_JOB if task.get("_intervention_plan") else _EASIER_JOB).format(
                 solved=solved,
                 attempts=attempts_n,
                 guidance=so.prompt(task.get("_simplify_hint", "vague"), attempts_n),
@@ -5114,11 +4853,7 @@ def evolve_agentic(
             + (_UNSOLVED_NOTE if task.get("_unsolved") else "")
             + (_budget_brief(rewrite.traces) if _easier_budget_brief() else "")
             + (_loop_brief(rewrite.traces) if _easier_loop_brief() else "")
-            + (
-                _failing_checks_brief(rewrite.traces)
-                if _easier_failing_checks_brief()
-                else ""
-            ),
+            + (_failing_checks_brief(rewrite.traces) if _easier_failing_checks_brief() else ""),
             "repair": _REPAIR_JOB.format(exit_code=exit_code),
         }[job]
         + (_CHECKED_NOTE if blind else "")
@@ -5246,9 +4981,7 @@ def evolve_agentic(
         # so every check below it fails for that reason rather than for
         # the rewrite's. Say which it was, so the caller starts a fresh
         # session instead of recording the task as unevolvable.
-        if (
-            block := provider_block(run.dir if run is not None else None, exc)
-        ) is not None:
+        if (block := provider_block(run.dir if run is not None else None, exc)) is not None:
             raise block from exc
         raise
     if all(out[key] == task[key] for key in fmap) and not out["_support_changed"]:
