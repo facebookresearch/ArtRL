@@ -5,6 +5,11 @@ addition, subtraction, multiplication and division. A local checker gives each
 completion a binary reward. The same trainer runs both arms. ART-RL adds an
 asynchronous process that rewrites tasks while the trainer keeps sampling.
 
+> **Disclaimer.** This example is not a contribution of the paper, and its
+> experiments are small and not run with the paper's rigour (one model size,
+> a few seeds, short runs). It is a quick start that shows how ART-RL works
+> end to end on a task that needs no sandbox, in about 20 minutes.
+
 ## Setup
 
 Use Linux x86-64, a CUDA 13 capable driver, two free GPUs, Git and uv. Run
@@ -80,7 +85,25 @@ The same setting over three seeds (separate runs of the same configuration):
 
 Each cell is Fixed-task RL → ART-RL at step 80. Every seed's paired 95%
 interval excludes zero on all three sets. The intervals resample held-out
-problems, not training seeds.
+problems, not training seeds. A fixed seed does not make a run repeatable:
+vLLM sampling, the asynchronous rollout schedule and the author's output and
+timing all vary. Across five runs of this setting ART-RL led on every set, and
+its five-number gain ranged from +2.5 to +13.5 pp.
+
+**More data does not close the gap.** Fixed-task RL with larger pools of
+random five-number tasks, same seed, steps and settings (pass@1 at step 80):
+
+| Pool | Epochs | 4 numbers | 5 numbers | 6 numbers |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed-task RL, 128 tasks | 10 | 47.5% | 15.0% | 7.0% |
+| Fixed-task RL, 256 tasks | 5 | 36.9% | 12.9% | 5.1% |
+| Fixed-task RL, 512 tasks | 2.5 | 44.9% | 17.2% | 8.4% |
+| Fixed-task RL, 1,024 tasks | 1.25 | 50.0% | 17.4% | 10.0% |
+| Fixed-task RL, 2,048 tasks | 0.6 | 18.4% | 7.0% | 1.6% |
+| ART-RL, 128 tasks | 10 | **62.1%** | **28.5%** | **17.6%** |
+
+New tasks of the same difficulty add little: most five-number tasks still come
+back 0/8. Run `prepare.py --train N` and `run.sh ROOT fixed` to try a pool.
 
 **Why ART-RL wins.** A 0/8 or 8/8 group has zero advantage, so its eight
 completions teach nothing. Fixed-task RL trains 887 of its 1,280 groups that
