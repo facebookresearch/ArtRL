@@ -465,15 +465,23 @@ if [ "$MODE" != dry ]; then
 fi
 
 echo "== 3. bin/: codex, jq and the restricted claude wrapper"
+# Codex runs its tools through helper executables it looks for next to itself
+# (codex-code-mode-host, codex-exec-server). The loop runs the copy of $BIN it
+# stages, so they go in $BIN beside codex; without them every command the
+# rewriter runs fails ("code-mode host executable was not found").
+CODEX_REAL=$(readlink -f "$CODEX" 2>/dev/null || echo "$CODEX")
+CODEX_HELPERS=$(ls "$(dirname "$CODEX_REAL")"/codex-* 2>/dev/null || true)
 if [ "$MODE" = dry ]; then
-    echo "  would link $BIN/codex -> $CODEX, $BIN/jq -> $JQ"
+    echo "  would link $BIN/codex -> $CODEX_REAL, $BIN/jq -> $JQ"
+    for h in $CODEX_HELPERS; do echo "  would link $BIN/$(basename "$h") -> $h"; done
     if [ -n "$CLAUDE" ]; then
         echo "  and write $BIN/claude:"
         claude_wrapper_text | sed 's/^/    | /'
     fi
 else
     mkdir -p "$BIN"
-    ln -sfn "$CODEX" "$BIN/codex"
+    ln -sfn "$CODEX_REAL" "$BIN/codex"
+    for h in $CODEX_HELPERS; do ln -sfn "$h" "$BIN/$(basename "$h")"; done
     ln -sfn "$JQ" "$BIN/jq"
     if [ -n "$CLAUDE" ]; then
         claude_wrapper_text > "$BIN/claude.new"

@@ -24,7 +24,7 @@ def dry_run(tmp_path):
         path.chmod(0o755)
 
     tools = tmp_path / "tools"
-    for name in ("codex", "jq", "claude"):
+    for name in ("codex", "codex-code-mode-host", "jq", "claude"):
         script(tools / name, "exit 0\n")
     # No user manager, and eight B300s unless the test says otherwise.
     script(tools / "systemctl", "exit 1\n")
@@ -92,6 +92,8 @@ def test_codex_rewriter_needs_no_keys_and_writes_its_settings(dry_run):
     result = dry_run("--rewriter", "codex", "--trainer-gpus", "3")
     assert result.returncode == 0, result.stdout + result.stderr
     out = result.stdout
+    # Codex runs every tool call through the helper installed beside it.
+    assert "/codex-code-mode-host -> " in out
     assert "MISSING" not in out + result.stderr
     assert "codex ChatGPT sign-in" in out
     for line in (
