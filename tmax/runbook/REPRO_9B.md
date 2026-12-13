@@ -65,6 +65,33 @@ keeps the archived Debian security repository in the environments and test
 setup for `qemu-startup` and `qemu-alpine-ssh`. The other 87 rows are
 unchanged. An unknown digest generates a warning.
 
+### With a Codex sign-in, without systemd
+
+`--rewriter codex` runs the rewriting sessions on the local `codex` CLI signed in
+with a ChatGPT account (`codex login`; its `auth.json` in `~/.codex`, or the
+directory `EVOLVE_CODEX_ACCOUNT_HOME` names). It needs neither `ANTHROPIC_API_KEY`
+nor the `SYNTH_*` endpoint. The model is the one in that directory's
+`config.toml`, or `--codex-model`. The prompts, teacher memory and blind
+verifier are the recipe's; only the agent differs from the paper run's Claude Code
+on Opus 5.5.
+
+On a host without a systemd user session (`systemctl --user` cannot reach a
+manager), `start.sh` starts the trainer and the evolve loop as detached processes
+(`setsid`) instead of user units. Their pids are in `<root>/train.pid` and
+`<root>/evolution/loop.pid`, and the launcher's output is in
+`<root>/train-launch.log`. They outlive the shell that started them, but not a
+reboot. `ART_RL_NO_SYSTEMD=1` selects this path on a host that has a manager.
+
+On B300 the script sets `SWE_GEN_BACKEND=vllm_native` by itself; `--gen-backend`
+overrides it. For example, one 8-GPU host with three trainer GPUs, four
+generators and one evaluation GPU:
+
+```bash
+bash tmax/runbook/repro_9b.sh --root /abs/exp/qwen35-9b --venv /abs/venv \
+    --model /abs/Qwen3.5-9B --ckpt-root /abs/local-ckpt \
+    --trainer-gpus 3 --rewriter codex --dry-run
+```
+
 ## Multi-node launch (Slurm / Monarch TCP)
 
 `launch_9b.sh` targets a single host (`RL_GPUS` lists local GPUs). To run across

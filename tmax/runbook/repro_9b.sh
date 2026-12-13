@@ -17,14 +17,16 @@
 #                 (which lays out one dry-run directory under <root>/runs/)
 #
 # Credentials, from the environment (never written by this script):
-#   DAYTONA_API_KEY   in ~/.config/daytona/env (the trainer runs as a systemd user
-#                     unit and reads it from there; an export alone does not reach it)
-#   ANTHROPIC_API_KEY the rewriter's Claude Code; ANTHROPIC_BASE_URL optional
-#   SYNTH_ENV_FILE    a file with OPENAI_API_KEY=... for the OpenAI-compatible endpoint
-#   SYNTH_API_BASE    your compatible endpoint (/chat/completions
-#                     and /responses)
-#   SYNTH_MODEL       its model (OpenAI-compatible deployment)
-# Tools, from PATH or CODEX_BIN / JQ_BIN / CLAUDE_BIN: codex, jq, claude.
+#   DAYTONA_API_KEY   in ~/.config/daytona/env (the trainer reads it there; an
+#                     export alone does not reach it)
+#   --rewriter claude (the paper's): ANTHROPIC_API_KEY for the rewriter's Claude Code
+#                     (ANTHROPIC_BASE_URL optional), and SYNTH_ENV_FILE (a file with
+#                     OPENAI_API_KEY=...), SYNTH_API_BASE and SYNTH_MODEL for the
+#                     OpenAI-compatible endpoint a refused Claude session goes to
+#   --rewriter codex: the codex CLI signed in with a ChatGPT account (`codex login`;
+#                     its auth.json in ~/.codex or EVOLVE_CODEX_ACCOUNT_HOME); no keys
+# Tools, from PATH or CODEX_BIN / JQ_BIN / CLAUDE_BIN: codex, jq, claude (claude
+# rewriter only). Without a systemd user session start.sh starts detached processes.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -38,7 +40,7 @@ PATCHED_TB21_SHA=68ae6da035a16109cd80ab01d5d1dc38e11ecf177b3d286e4398e39a588d650
 PAPER_9B_TB21_SHA=40c72c14efc9043326de3ab26c23723fe44463e9378ccfd7fb8b3fcde0a693f1
 
 usage() {
-    sed -n '8,27p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '8,29p' "$0" | sed 's/^# \{0,1\}//'
     cat <<'EOF'
 
 Options:
@@ -55,11 +57,17 @@ Options:
   --trainer-gpus N    trainer FSDP width (default 4 with 8+ GPUs, else 2); one GPU
                       goes to TB2.1 eval, the rest are single-GPU generators
   --profile NAME      tmax/runbook/profiles/NAME.env to write/use (default qwen35-9b-local)
+  --rewriter NAME     claude (default, the paper run's Opus 5.5 rewriter) or codex
+                      (the local codex CLI's ChatGPT sign-in; not the paper's rewriter)
+  --codex-model NAME  model for --rewriter codex (default: model in its config.toml)
+  --gen-backend NAME  SWE_GEN_BACKEND for the generators (default: the recipe's,
+                      vllm_native on B300, where the recipe's backend trips an FA4 assert)
   --dry-run | --prepare-only | -h
 EOF
 }
 
 ROOT="" VENV="" MODEL="" CKPT_ROOT="" WORK="" PREPARED_DIR="" SEED_CONFIG="" TB21="" GPUS="" TRAINER_GPUS=""
+REWRITER=claude CODEX_MODEL="" GEN_BACKEND=""
 PROFILE_NAME=qwen35-9b-local MODE=run
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -74,12 +82,20 @@ while [ $# -gt 0 ]; do
         --gpus) GPUS=$2; shift 2 ;;
         --trainer-gpus) TRAINER_GPUS=$2; shift 2 ;;
         --profile) PROFILE_NAME=$2; shift 2 ;;
+        --rewriter) REWRITER=$2; shift 2 ;;
+        --codex-model) CODEX_MODEL=$2; shift 2 ;;
+        --gen-backend) GEN_BACKEND=$2; shift 2 ;;
         --dry-run) MODE=dry; shift ;;
         --prepare-only) MODE=prepare; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
     esac
 done
+
+case "$REWRITER" in
+    claude|codex) ;;
+    *) echo "--rewriter must be claude or codex" >&2; exit 2 ;;
+esac
 
 PROBLEMS=0
 problem() { echo "  MISSING: $*" >&2; PROBLEMS=$((PROBLEMS + 1)); }
@@ -142,17 +158,34 @@ if [ -f "$DAYTONA_FILE" ] && grep -q '^\(export \)\{0,1\}DAYTONA_API_KEY=.' "$DA
 else
     problem "DAYTONA_API_KEY=... in ~/.config/daytona/env (the trainer unit reads it there)"
 fi
-check "ANTHROPIC_API_KEY set${ANTHROPIC_BASE_URL:+ (base $ANTHROPIC_BASE_URL)}" \
-    "ANTHROPIC_API_KEY (the rewriter's Claude Code, set EVOLVE_CLAUDE_MODEL to override)" test -n "${ANTHROPIC_API_KEY:-}"
-if [ -n "${SYNTH_ENV_FILE:-}" ] && grep -q '^OPENAI_API_KEY=.' "$SYNTH_ENV_FILE" 2>/dev/null; then
-    SYNTH_ENV_FILE=$(abspath "$SYNTH_ENV_FILE")
-    ok "OPENAI_API_KEY in SYNTH_ENV_FILE=$SYNTH_ENV_FILE"
+CODEX_HOME_DIR=""
+if [ "$REWRITER" = codex ]; then
+    CODEX_HOME_DIR=$(abspath "${EVOLVE_CODEX_ACCOUNT_HOME:-$HOME/.codex}")
+    if python3 -c 'import json, sys
+auth = json.load(open(sys.argv[1]))
+sys.exit(not (auth.get("auth_mode") == "chatgpt" and auth.get("tokens", {}).get("access_token")))' \
+        "$CODEX_HOME_DIR/auth.json" 2>/dev/null; then
+        ok "codex ChatGPT sign-in in $CODEX_HOME_DIR/auth.json"
+    else
+        problem "a ChatGPT sign-in in $CODEX_HOME_DIR/auth.json (run codex login, or set EVOLVE_CODEX_ACCOUNT_HOME)"
+    fi
+    if [ -z "$CODEX_MODEL" ] && [ -f "$CODEX_HOME_DIR/config.toml" ]; then
+        CODEX_MODEL=$(sed -n 's/^model *= *"\([^"]*\)".*/\1/p' "$CODEX_HOME_DIR/config.toml" | head -1)
+    fi
+    check "codex model $CODEX_MODEL" "--codex-model (no model in $CODEX_HOME_DIR/config.toml)" test -n "$CODEX_MODEL"
 else
-    problem "SYNTH_ENV_FILE naming a file with a line OPENAI_API_KEY=..."
+    check "ANTHROPIC_API_KEY set${ANTHROPIC_BASE_URL:+ (base $ANTHROPIC_BASE_URL)}" \
+        "ANTHROPIC_API_KEY (the rewriter's Claude Code, set EVOLVE_CLAUDE_MODEL to override; or --rewriter codex)" test -n "${ANTHROPIC_API_KEY:-}"
+    if [ -n "${SYNTH_ENV_FILE:-}" ] && grep -q '^OPENAI_API_KEY=.' "$SYNTH_ENV_FILE" 2>/dev/null; then
+        SYNTH_ENV_FILE=$(abspath "$SYNTH_ENV_FILE")
+        ok "OPENAI_API_KEY in SYNTH_ENV_FILE=$SYNTH_ENV_FILE"
+    else
+        problem "SYNTH_ENV_FILE naming a file with a line OPENAI_API_KEY=..."
+    fi
+    check "SYNTH_API_BASE=${SYNTH_API_BASE:-}" \
+        "SYNTH_API_BASE (your compatible base URL)" test -n "${SYNTH_API_BASE:-}"
+    check "SYNTH_MODEL=${SYNTH_MODEL:-}" "SYNTH_MODEL" test -n "${SYNTH_MODEL:-}"
 fi
-check "SYNTH_API_BASE=${SYNTH_API_BASE:-}" \
-    "SYNTH_API_BASE (your compatible base URL)" test -n "${SYNTH_API_BASE:-}"
-check "SYNTH_MODEL=${SYNTH_MODEL:-}" "SYNTH_MODEL" test -n "${SYNTH_MODEL:-}"
 
 echo "== tools"
 tool() {  # name, override variable
@@ -167,14 +200,18 @@ tool() {  # name, override variable
 CODEX=$(tool codex CODEX_BIN)
 JQ=$(tool jq JQ_BIN)
 CLAUDE=$(tool claude CLAUDE_BIN)
-for t in CODEX JQ CLAUDE; do
+TOOLS="CODEX JQ"
+[ "$REWRITER" = claude ] && TOOLS="$TOOLS CLAUDE"
+for t in $TOOLS; do
     name=$(tr '[:upper:]' '[:lower:]' <<< "$t")
     check "$name ${!t}" "$name on PATH (or ${t}_BIN)" test -n "${!t}"
 done
-if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
-    ok "systemd user session"
+# shellcheck source=unit_name.sh
+. "$HERE/unit_name.sh"
+if art_rl_user_systemd; then
+    ok "systemd user session (trainer and loop run as user units)"
 else
-    problem "a systemd user session (start.sh runs trainer and loop as user units)"
+    ok "no systemd user session: start.sh starts trainer and loop detached (setsid)"
 fi
 
 echo "== layout"
@@ -200,7 +237,12 @@ fi
 # the 9B paper run's load per GPU: 1904 rollouts over 64 generators, 445 eval rollouts over 32.
 CONC=$(((1904 * NGEN + 32) / 64))
 EVAL_CONC=$(((445 + 16) / 32))
+if [ -z "$GEN_BACKEND" ] && command -v nvidia-smi >/dev/null \
+    && nvidia-smi --query-gpu=name --format=csv,noheader -i "$GPUS" 2>/dev/null | grep -q B300; then
+    GEN_BACKEND=vllm_native
+fi
 echo "  GPUs [$GPUS]: trainer FSDP $TRAINER_GPUS, $NGEN single-GPU generator(s), 1 TB2.1 eval GPU"
+[ -z "$GEN_BACKEND" ] || echo "  generator backend $GEN_BACKEND (SWE_GEN_BACKEND; the 9B paper run, on H100: torchtitan_wrapper)"
 echo "  rollout concurrency $CONC (the 9B paper run 1904 on 64), eval $EVAL_CONC (the 9B paper run 445 on 32)"
 echo "  the 9B paper run had 24 trainer + 64 generator + 32 eval GPUs on 16 hosts; same batch"
 echo "  (32 x 12, off-policy 5) here, so each step and each eval pass take far longer"
@@ -253,7 +295,20 @@ SWE_NUM_GENERATORS=$NGEN
 SWE_ROLLOUT_CONCURRENCY=$CONC
 SWE_EVAL_ROLLOUT_CONCURRENCY=$EVAL_CONC
 SWE_NUM_EVAL_ROLLOUT_WORKERS=$EVAL_CONC
+${GEN_BACKEND:+SWE_GEN_BACKEND=$GEN_BACKEND}
 EOF
+    if [ "$REWRITER" = codex ]; then
+        cat <<EOF
+# --rewriter codex: the local codex CLI's ChatGPT sign-in instead of the paper run's
+# Claude Code on Opus 5.5. Same opus_short prompts, TMEM and blind verifier.
+SWE_RETUNE_AGENT=codex
+EVOLVE_CODEX_ACCOUNT_HOME=$CODEX_HOME_DIR
+EVOLVE_CODEX_MODEL=$CODEX_MODEL
+EVOLVE_CODEX_EXTRA_CONFIG=
+EVOLVE_CLAUDE_USE_API_KEY=0
+EVOLVE_CLAUDE_REFUSAL_ROUTE=0
+EOF
+    fi
 }
 
 # The rewriter's Claude Code, restricted the way the 9B paper run ran it: shell and file tools
@@ -325,15 +380,20 @@ fi
 
 echo "== 3. bin/: codex, jq and the restricted claude wrapper"
 if [ "$MODE" = dry ]; then
-    echo "  would link $BIN/codex -> $CODEX, $BIN/jq -> $JQ and write $BIN/claude:"
-    claude_wrapper_text | sed 's/^/    | /'
+    echo "  would link $BIN/codex -> $CODEX, $BIN/jq -> $JQ"
+    if [ -n "$CLAUDE" ]; then
+        echo "  and write $BIN/claude:"
+        claude_wrapper_text | sed 's/^/    | /'
+    fi
 else
     mkdir -p "$BIN"
     ln -sfn "$CODEX" "$BIN/codex"
     ln -sfn "$JQ" "$BIN/jq"
-    claude_wrapper_text > "$BIN/claude.new"
-    chmod 755 "$BIN/claude.new"
-    mv "$BIN/claude.new" "$BIN/claude"
+    if [ -n "$CLAUDE" ]; then
+        claude_wrapper_text > "$BIN/claude.new"
+        chmod 755 "$BIN/claude.new"
+        mv "$BIN/claude.new" "$BIN/claude"
+    fi
 fi
 
 echo "== 4. experiment root"
@@ -342,7 +402,7 @@ if [ -f "$ROOT/experiment.json" ]; then
 else
     run "${PYENV[@]}" "$PY" "$CHECKOUT/tmax/new_root.py" --base "$ROOT" \
         --prepared-dir "$PREPARED_DIR" --bin "$BIN" --profile "$PROFILE_NAME" \
-        --purpose "reproduction of paper Qwen3.5-9B (9B, screened seeds, Claude TMEM rewriter)"
+        --purpose "reproduction of paper Qwen3.5-9B (9B, screened seeds, $REWRITER TMEM rewriter)"
 fi
 
 echo "== 5. profile $PROFILE"

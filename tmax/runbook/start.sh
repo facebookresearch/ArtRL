@@ -40,7 +40,13 @@ test "${SWE_VAL_SAMPLES:-0}" -eq 89
 test "${SWE_TB2_VAL_K:-0}" -eq 5
 test "${SWE_NUM_EVAL_GENERATORS:-0}" -eq 1
 test "${SWE_EVAL_GEN_DP:-0}" -eq 1
-test -s "${SYNTH_ENV_FILE:?set SYNTH_ENV_FILE in the run config}"
+# Codex signed in with a ChatGPT account (EVOLVE_CODEX_ACCOUNT_HOME) needs no API key file.
+if [ -n "${EVOLVE_CODEX_ACCOUNT_HOME:-}" ] && [ "${SWE_RETUNE_AGENT:-codex}" = codex ]; then
+    test -s "$EVOLVE_CODEX_ACCOUNT_HOME/auth.json" \
+        || { echo "no auth.json in EVOLVE_CODEX_ACCOUNT_HOME=$EVOLVE_CODEX_ACCOUNT_HOME (run codex login)" >&2; exit 2; }
+else
+    test -s "${SYNTH_ENV_FILE:?set SYNTH_ENV_FILE in the run config}"
+fi
 test -x "$TRL_BASE/bin/codex"
 test -x "$TRL_BASE/bin/jq"
 [ -f "$HOME/.config/daytona/env" ] && . "$HOME/.config/daytona/env"
@@ -51,13 +57,43 @@ EVO=$TRL_TT/evolve
 UNIT_SUFFIX=$(art_rl_unit_suffix "$TRL_BASE")
 TRAIN_UNIT=train-$UNIT_SUFFIX
 EVOLVE_UNIT=evolve-$UNIT_SUFFIX
-systemctl --user show-environment >/dev/null
+# Trainer and loop run as systemd user units. A host without a user manager gets
+# detached processes instead (setsid, pid files under the root): they outlive this
+# shell, not a reboot.
+TRAIN_PID=$TRL_BASE/train.pid
+TRAIN_LOG=$TRL_BASE/train-launch.log
+LOOP_PID=$TRL_BASE/evolution/loop.pid
+SYSTEMD=1
+art_rl_user_systemd || SYSTEMD=0
+running() {  # unit name
+    if [ "$SYSTEMD" = 1 ]; then
+        systemctl --user is-active --quiet "$1"
+    elif [ "$1" = "$TRAIN_UNIT" ]; then
+        art_rl_pid_alive "$TRAIN_PID"
+    else
+        art_rl_pid_alive "$LOOP_PID"
+    fi
+}
+stop_loop() {
+    if [ "$SYSTEMD" = 1 ]; then
+        systemctl --user stop "$EVOLVE_UNIT"
+        return
+    fi
+    local pid pgid
+    pid=$(cat "$LOOP_PID" 2>/dev/null) || return 0
+    pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
+    # A signal to group 0 or 1 reaches far more than the loop; never send one.
+    if [ "${pgid:-0}" -gt 1 ] 2>/dev/null; then
+        kill -TERM -- "-$pgid" 2>/dev/null || true
+    fi
+}
 for unit in "$TRAIN_UNIT" "$EVOLVE_UNIT"; do
-    if systemctl --user is-active --quiet "$unit"; then
+    if running "$unit"; then
         echo "$unit is already running; use a different root or stop it deliberately" >&2
         exit 2
     fi
 done
+[ "$SYSTEMD" = 1 ] || echo "no systemd user session: trainer and loop start detached (setsid); launcher log $TRAIN_LOG"
 echo "root=$TRL_BASE profile=$TRL_PROFILE GPUs=$RL_GPUS TB=89x5 interval=$SWE_VAL_INTERVAL"
 echo "trainer: $TRL_BASE/runs/latest/stdout.log"
 echo "evolution: $TRL_BASE/evolution/loop.log"
@@ -69,19 +105,37 @@ fi
 [ -d "$TRL_TT/backbone/torchtitan/core/torchtitan" ] \
     || { echo "missing core TorchTitan at $TRL_TT/backbone/torchtitan/core/torchtitan" >&2; exit 2; }
 bash "$EVO/restart_evolve.sh" "${EVOLVE_WORKERS:-2}" 120
-systemctl --user is-active --quiet "$EVOLVE_UNIT"
+running "$EVOLVE_UNIT"
 # Expand positional arguments in the service shell, not in this launcher.
 # shellcheck disable=SC2016
-if ! systemd-run --user --unit="$TRAIN_UNIT" --collect --working-directory="$TRL_TT" \
-    bash -c 'set -a; . "$1"; . "$2"; set +a; exec bash "$3"' \
-    -- "$HERE/rltrain.env" "$CONFIG" "$HERE/launch_9b.sh"; then
-    systemctl --user stop "$EVOLVE_UNIT"
-    exit 1
+if [ "$SYSTEMD" = 1 ]; then
+    if ! systemd-run --user --unit="$TRAIN_UNIT" --collect --working-directory="$TRL_TT" \
+        bash -c 'set -a; . "$1"; . "$2"; set +a; exec bash "$3"' \
+        -- "$HERE/rltrain.env" "$CONFIG" "$HERE/launch_9b.sh"; then
+        stop_loop
+        exit 1
+    fi
+else
+    # The environment a user unit would start from, not this shell's.
+    setsid env -i HOME="$HOME" PATH="$PATH" USER="${USER:-}" LOGNAME="${LOGNAME:-}" \
+        LANG="${LANG:-C.UTF-8}" ART_RL_NO_SYSTEMD="${ART_RL_NO_SYSTEMD:-0}" \
+        bash -c 'cd "$4"; set -a; . "$1"; . "$2"; set +a; exec bash "$3"' \
+        -- "$HERE/rltrain.env" "$CONFIG" "$HERE/launch_9b.sh" "$TRL_TT" \
+        >> "$TRAIN_LOG" 2>&1 < /dev/null &
+    echo "$!" > "$TRAIN_PID"
 fi
 sleep 2
-if ! systemctl --user is-active --quiet "$TRAIN_UNIT"; then
-    systemctl --user stop "$EVOLVE_UNIT"
-    journalctl --user -u "$TRAIN_UNIT" -n 20 --no-pager
+if ! running "$TRAIN_UNIT"; then
+    stop_loop
+    if [ "$SYSTEMD" = 1 ]; then
+        journalctl --user -u "$TRAIN_UNIT" -n 20 --no-pager
+    else
+        tail -n 20 "$TRAIN_LOG"
+    fi
     exit 1
 fi
-echo "started $TRAIN_UNIT and $EVOLVE_UNIT"
+if [ "$SYSTEMD" = 1 ]; then
+    echo "started $TRAIN_UNIT and $EVOLVE_UNIT"
+else
+    echo "started trainer pid $(cat "$TRAIN_PID") and loop pid $(cat "$LOOP_PID") (detached)"
+fi

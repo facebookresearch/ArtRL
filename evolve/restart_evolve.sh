@@ -86,11 +86,39 @@ for line in sys.stdin.read().split("\n"):
 ' > "$ENVFILE.new" || exit 1
 mv "$ENVFILE.new" "$ENVFILE"
 
-systemctl --user stop "$UNIT" 2>/dev/null
-systemd-run --user --unit="$UNIT" --collect --working-directory="$TRL_BASE" \
-  -p EnvironmentFile="$ENVFILE" \
-  bash -c "exec $PY $EVO/evolve_ondella.py --interval $INTERVAL --workers $WORKERS >> $LOG 2>&1"
+if art_rl_user_systemd; then
+  systemctl --user stop "$UNIT" 2>/dev/null
+  systemd-run --user --unit="$UNIT" --collect --working-directory="$TRL_BASE" \
+    -p EnvironmentFile="$ENVFILE" \
+    bash -c "exec $PY $EVO/evolve_ondella.py --interval $INTERVAL --workers $WORKERS >> $LOG 2>&1"
+  sleep 8
+  echo "unit $UNIT: $(systemctl --user is-active "$UNIT")"
+  systemctl --user show "$UNIT" -p MainPID -p ActiveEnterTimestamp
+  tail -3 "$LOG"
+  exit 0
+fi
+
+# No systemd user manager: the same loop with the same environment file, as its own
+# session (setsid), so it outlives this shell and the stop above can signal its whole
+# process group. It does not outlive a reboot, nor a logout on a host whose logind
+# kills user processes; loop.pid names it for start.sh and for a person.
+echo "no systemd user session: starting the loop detached (setsid); log $LOG"
+setsid "$PY" -c '
+import os, re, sys
+env = {}
+for line in open(sys.argv[1]):
+    key, value = line.rstrip("\n").split("=", 1)
+    env[key] = re.sub(r"\\(.)", r"\1", value[1:-1])
+os.chdir(sys.argv[2])
+os.execve(sys.argv[3], sys.argv[3:], env)
+' "$ENVFILE" "$TRL_BASE" "$PY" "$EVO/evolve_ondella.py" \
+  --interval "$INTERVAL" --workers "$WORKERS" >> "$LOG" 2>&1 < /dev/null &
+NEW=$!
+echo "$NEW" > "$EV/loop.pid"
 sleep 8
-echo "unit $UNIT: $(systemctl --user is-active "$UNIT")"
-systemctl --user show "$UNIT" -p MainPID -p ActiveEnterTimestamp
 tail -3 "$LOG"
+if ! kill -0 "$NEW" 2>/dev/null; then
+  echo "loop pid $NEW exited; see $LOG"
+  exit 1
+fi
+echo "loop pid $NEW (detached)"

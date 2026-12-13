@@ -1,0 +1,118 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the BSD-style license found in the
+# LICENSE file in the root directory of this source tree.
+
+"""repro_9b.sh --dry-run: the rewriter choice, the B300 backend and the layout."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "tmax/runbook/repro_9b.sh"
+
+
+@pytest.fixture
+def dry_run(tmp_path):
+    def script(path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/usr/bin/env bash\n" + body)
+        path.chmod(0o755)
+
+    tools = tmp_path / "tools"
+    for name in ("codex", "jq", "claude"):
+        script(tools / name, "exit 0\n")
+    # No user manager, and eight B300s unless the test says otherwise.
+    script(tools / "systemctl", "exit 1\n")
+    script(
+        tools / "nvidia-smi",
+        'case "$*" in *name*) for i in 0 1 2 3 4 5 6 7; do echo "${GPU_NAME:-NVIDIA B300 SXM6 AC}"; done ;;\n'
+        "  *) seq 0 7 ;; esac\n",
+    )
+    script(tmp_path / "venv/bin/python", "exit 0\n")
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model/config.json").write_text("{}\n")
+    prepared = tmp_path / "prepared"
+    (prepared / "sources").mkdir(parents=True)
+    for name in ("manifest.json", "mix.jsonl"):
+        (prepared / name).write_text("{}\n")
+    (tmp_path / "tb21.jsonl").write_text("{}\n")
+    home = tmp_path / "home"
+    (home / ".config/daytona").mkdir(parents=True)
+    (home / ".config/daytona/env").write_text("export DAYTONA_API_KEY=x\n")
+    (home / ".codex").mkdir()
+    (home / ".codex/auth.json").write_text(
+        json.dumps({"auth_mode": "chatgpt", "tokens": {"access_token": "t"}})
+    )
+    (home / ".codex/config.toml").write_text('model = "codex-test-model"\n')
+    base_env = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "HOME": str(home),
+    }
+
+    def run(*args, **env):
+        return subprocess.run(
+            [
+                "bash",
+                str(SCRIPT),
+                "--dry-run",
+                "--root",
+                str(tmp_path / "root"),
+                "--venv",
+                str(tmp_path / "venv"),
+                "--model",
+                str(tmp_path / "model"),
+                "--ckpt-root",
+                str(tmp_path / "ckpt"),
+                "--prepared-dir",
+                str(prepared),
+                "--tb21",
+                str(tmp_path / "tb21.jsonl"),
+                "--profile",
+                "pytest-repro",
+                *args,
+            ],
+            env={**base_env, **env},
+            text=True,
+            capture_output=True,
+        )
+
+    return run
+
+
+def test_codex_rewriter_needs_no_keys_and_writes_its_settings(dry_run):
+    result = dry_run("--rewriter", "codex", "--trainer-gpus", "3")
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = result.stdout
+    assert "MISSING" not in out + result.stderr
+    assert "codex ChatGPT sign-in" in out
+    for line in (
+        "SWE_RETUNE_AGENT=codex",
+        "EVOLVE_CODEX_MODEL=codex-test-model",
+        "EVOLVE_CODEX_EXTRA_CONFIG=",
+        "SWE_DP_SHARD=3",
+        "SWE_NUM_GENERATORS=4",
+        "SWE_ROLLOUT_CONCURRENCY=119",
+        "SWE_GEN_BACKEND=vllm_native",
+    ):
+        assert f"| {line}\n" in out, line
+    assert "starts trainer and loop detached" in out
+
+
+def test_claude_rewriter_still_asks_for_its_keys(dry_run):
+    result = dry_run()
+    assert result.returncode == 2
+    assert "MISSING: ANTHROPIC_API_KEY" in result.stderr
+    assert "MISSING: SYNTH_ENV_FILE" in result.stderr
+    assert "SWE_RETUNE_AGENT=codex" not in result.stdout
+
+
+def test_backend_follows_the_gpu_and_the_flag(dry_run):
+    out = dry_run("--rewriter", "codex", GPU_NAME="NVIDIA H100 80GB HBM3").stdout
+    assert "SWE_GEN_BACKEND" not in out
+    out = dry_run("--rewriter", "codex", "--gen-backend", "torchtitan_wrapper").stdout
+    assert "| SWE_GEN_BACKEND=torchtitan_wrapper\n" in out

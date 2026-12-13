@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "restart_evolve.sh"
 
 
@@ -73,6 +75,7 @@ def sourced_env(tmp_path, **extra):
         "TT_DAYTONA_DISK_GB": "10",
         **extra,
     }
+    env = {k: v for k, v in env.items() if v is not None}
     out = subprocess.run(
         [
             "bash",
@@ -100,3 +103,30 @@ def test_work_root_explicit_value_and_opt_out(tmp_path):
     assert got["WORK"] == str(tmp_path / "local")
     got, _ = sourced_env(tmp_path / "b", EVOLVE_WORK_ROOT="none")
     assert got["WORK"] == "<unset>"
+
+
+def test_codex_account_sign_in_replaces_the_synth_env_file(tmp_path):
+    account = tmp_path / "codex-home"
+    account.mkdir()
+    (account / "auth.json").write_text("{}\n")
+    got, _ = sourced_env(
+        tmp_path / "a",
+        SYNTH_ENV_FILE=None,
+        SWE_RETUNE_AGENT="codex",
+        EVOLVE_CODEX_ACCOUNT_HOME=str(account),
+    )
+    assert got["UNIT"].startswith("evolve-root-")
+
+
+def test_without_a_sign_in_the_synth_env_file_is_still_required(tmp_path):
+    signed_in = tmp_path / "signed-in"
+    signed_in.mkdir()
+    (signed_in / "auth.json").write_text("{}\n")
+    cases = [
+        {},  # no account at all
+        {"EVOLVE_CODEX_ACCOUNT_HOME": str(tmp_path)},  # no auth.json there
+        {"SWE_RETUNE_AGENT": "claude", "EVOLVE_CODEX_ACCOUNT_HOME": str(signed_in)},
+    ]
+    for i, extra in enumerate(cases):
+        with pytest.raises(subprocess.CalledProcessError):
+            sourced_env(tmp_path / f"case{i}", SYNTH_ENV_FILE=None, **extra)

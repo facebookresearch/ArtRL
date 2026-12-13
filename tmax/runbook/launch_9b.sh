@@ -37,6 +37,16 @@ set -euo pipefail
 ulimit -c 0
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=unit_name.sh
+. "$HERE/unit_name.sh"
+# Helper services (failure recorder, reward observer, trace uploader, checkpoint
+# timers) are user units where a user manager runs; without one they start
+# detached (setsid) into $RUN, best-effort, and are not restarted on failure.
+detach() {  # log file, command...
+    local log=$1
+    shift
+    setsid "$@" >> "$log" 2>&1 < /dev/null &
+}
 
 DRY_RUN=0
 for _arg in "$@"; do
@@ -377,8 +387,8 @@ start_timer() {
 }
 
 start_ckpt_timers() {
-    if ! command -v systemd-run >/dev/null 2>&1; then
-        echo "[launch] no systemd-run here; run these yourself for a copy off the box:" >&2
+    if ! art_rl_user_systemd; then
+        echo "[launch] no systemd user session; run these yourself for a copy off the box:" >&2
         echo "[launch]   TRL_BASE=$TRL_BASE bash $HERE/ckpt_mirror.sh" >&2
         echo "[launch]   TRL_BASE=$TRL_BASE TRL_MODEL=$TRL_MODEL $TRL_VENV/bin/python $HERE/ckpt_export.py" >&2
         return 0
@@ -410,6 +420,10 @@ fi
 # rather than let set -e end the launch (CoreWeave job 64 died here).
 if [ "${RL_RECORD_FORENSICS:-1}" = 1 ] && ! command -v systemd-run >/dev/null 2>&1; then
     echo "[launch] WARNING: no systemd-run here; failure recorder not started" >&2
+elif [ "${RL_RECORD_FORENSICS:-1}" = 1 ] && ! art_rl_user_systemd; then
+    mkdir -p "$RUN/forensics"
+    detach "$RUN/forensics/recorder.log" \
+        /usr/bin/python3 "$HERE/record_failure.py" --run "$RUN" --pid "$$"
 elif [ "${RL_RECORD_FORENSICS:-1}" = 1 ]; then
     mkdir -p "$RUN/forensics"
     systemd-run --user --unit="forensics-$(basename "$RUN")" --collect \
@@ -419,7 +433,14 @@ fi
 
 start_ckpt_timers
 
-if [ "${RL_OBSERVE_REWARDS:-1}" = 1 ]; then
+if [ "${RL_OBSERVE_REWARDS:-1}" = 1 ] && ! art_rl_user_systemd; then
+    mkdir -p "$RUN/observer"
+    detach "$RUN/observer/observe.log" \
+        "$TRL_VENV/bin/python" "$HERE/../../evolve/observe_rewards.py" \
+        --root "$TRL_BASE" --run "$(basename "$RUN")" --out "$RUN/observer" \
+        --watch --upload
+    echo "[launch] reward observer (detached): $RUN/observer/observe.log"
+elif [ "${RL_OBSERVE_REWARDS:-1}" = 1 ]; then
     # A separate W&B run avoids concurrent writers to the trainer's history.
     # Startup can precede the trainer's URL; systemd retries until it is logged.
     systemd-run --user --unit="observe-$(basename "$RUN")" --collect \
@@ -431,7 +452,12 @@ if [ "${RL_OBSERVE_REWARDS:-1}" = 1 ]; then
     echo "[launch] reward observer: $RUN/observer/observe.log"
 fi
 
-if [ "${RL_TRACE_ROLLOUTS:-1}" = 1 ]; then
+if [ "${RL_TRACE_ROLLOUTS:-1}" = 1 ] && ! art_rl_user_systemd; then
+    detach "$RUN/rollout_trace.log" \
+        "$TRL_VENV/bin/python" "$HERE/../rollout_wandb_trace.py" \
+        --run-dir "$RUN" --watch --limit "${RL_TRACE_LIMIT:-4}"
+    echo "[launch] rollout traces (detached): $RUN/rollout_trace.log"
+elif [ "${RL_TRACE_ROLLOUTS:-1}" = 1 ]; then
     # Rollout traces: one span per command, so the gaps between them show the
     # time the agent spent waiting for a generator. Its own W&B run, for the
     # same reason the reward observer uses one. It exits on its own once the

@@ -47,7 +47,7 @@ def starter(tmp_path):
         """
 echo "systemctl $*" >> "$TEST_TRACE"
 case "$2" in
-  show-environment) exit 0 ;;
+  show-environment) test "${NO_BUS:-0}" != 1 ;;
   is-active) test -f "$TEST_STATE/${!#}" ;;
   stop) rm "$TEST_STATE/${!#}" ;;
 esac
@@ -67,6 +67,11 @@ while [ "$1" != bash ]; do shift; done
         runbook / "launch_9b.sh",
         """
 echo "train ${1:-start} TB=$SWE_VAL_SAMPLES K=$SWE_TB2_VAL_K eval=$SWE_NUM_EVAL_GENERATORS" >> "$TEST_TRACE"
+# Detached: stay up like a trainer unless the test wants the launch to fail.
+if [ -n "${TEST_DETACHED:-}" ] && [ "${1:-}" != --dry-run ]; then
+    test -f "$TEST_STATE/fail-train" && exit 1
+    exec /bin/sleep 30
+fi
 """,
     )
     script(
@@ -74,6 +79,10 @@ echo "train ${1:-start} TB=$SWE_VAL_SAMPLES K=$SWE_TB2_VAL_K eval=$SWE_NUM_EVAL_
         """
 echo "evolve $*" >> "$TEST_TRACE"
 touch "$TEST_STATE/evolve-$TEST_SUFFIX"
+if [ -n "${TEST_LOOP_PID:-}" ]; then
+    mkdir -p "$TRL_BASE/evolution"
+    echo "$TEST_LOOP_PID" > "$TRL_BASE/evolution/loop.pid"
+fi
 """,
     )
     (checkout / "backbone/torchtitan/core/torchtitan").mkdir(parents=True)
@@ -126,6 +135,8 @@ SWE_EVAL_GEN_DP=1
         )
         return result, trace.read_text()
 
+    run.config = config
+    run.root = root
     return run, state, suffix
 
 
@@ -168,7 +179,11 @@ def test_missing_checkpoint_root_is_refused_before_anything_starts(starter, tmp_
     run, state, suffix = starter
     config = tmp_path / "run.env"
     config.write_text(
-        "".join(line for line in config.read_text().splitlines(True) if not line.startswith("TRL_CKPT_ROOT="))
+        "".join(
+            line
+            for line in config.read_text().splitlines(True)
+            if not line.startswith("TRL_CKPT_ROOT=")
+        )
     )
     (tmp_path / "trace").touch()
     result, trace = run(TRL_CKPT_ROOT="", SWE_CKPT_FOLDER="", RL_RESUME_FROM="")
@@ -203,3 +218,98 @@ def test_unit_suffix_tells_roots_with_one_basename_apart(tmp_path):
         assert out == unit_suffix(root)
         names.append(out)
     assert names[0] != names[1] and names[0].startswith("root-")
+
+
+@pytest.fixture
+def detached(starter, tmp_path):
+    """start.sh on a host whose systemd user manager is unreachable."""
+    run, state, suffix = starter
+    # start.sh waits 2 s before it checks the trainer: a real wait, so a trainer
+    # that fails at once is seen as failed.
+    (tmp_path / "tools/sleep").unlink()
+    # The detached trainer starts from a clean environment, as a unit would: the
+    # test's own variables reach launch_9b.sh only through the run config.
+    with run.config.open("a") as f:
+        f.write(
+            f"TEST_TRACE={tmp_path / 'trace'}\nTEST_STATE={state}\nTEST_DETACHED=1\n"
+        )
+    loop = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    started = []
+
+    def go(**overrides):
+        result, trace = run(NO_BUS="1", TEST_LOOP_PID=str(loop.pid), **overrides)
+        pid_file = run.root / "train.pid"
+        if pid_file.exists():
+            started.append(int(pid_file.read_text()))
+        return result, trace
+
+    yield go, state, loop, run.root
+    for pid in started:
+        try:
+            os.killpg(pid, 15)
+        except (ProcessLookupError, PermissionError):
+            pass
+    if loop.poll() is None:
+        loop.kill()
+    loop.wait()
+
+
+def test_without_user_systemd_trainer_and_loop_start_detached(detached):
+    go, _, loop, root = detached
+    result, trace = go()
+    assert result.returncode == 0, result.stderr
+    assert "no systemd user session" in result.stdout
+    assert "systemd-run" not in trace
+    assert "evolve 2 120" in trace
+    assert "train start TB=89 K=5 eval=1" in trace
+    pid = int((root / "train.pid").read_text())
+    os.kill(pid, 0)
+    # Its own session, so it outlives the shell that started it.
+    assert os.getsid(pid) == pid
+    assert loop.poll() is None
+
+
+def test_without_user_systemd_a_running_trainer_is_not_replaced(detached):
+    go, _, _, root = detached
+    holder = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        (root).mkdir(parents=True, exist_ok=True)
+        (root / "train.pid").write_text(f"{holder.pid}\n")
+        result, trace = go()
+        assert result.returncode == 2
+        assert "already running" in result.stderr
+        assert "evolve 2 120" not in trace
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_without_user_systemd_a_failed_trainer_stops_the_new_loop(detached):
+    go, state, loop, _ = detached
+    (state / "fail-train").touch()
+    result, _ = go()
+    assert result.returncode == 1
+    assert loop.wait(timeout=10) is not None
+
+
+def test_codex_account_needs_no_synth_env_file(starter, tmp_path):
+    run, _, _ = starter
+    account = tmp_path / "codex-home"
+    account.mkdir()
+    lines = [
+        line
+        for line in run.config.read_text().splitlines(True)
+        if not line.startswith("SYNTH_ENV_FILE=")
+    ]
+    run.config.write_text(
+        "".join(lines)
+        + f"SWE_RETUNE_AGENT=codex\nEVOLVE_CODEX_ACCOUNT_HOME={account}\n"
+    )
+    (tmp_path / "trace").touch()
+    result, _ = run("--dry-run", SYNTH_ENV_FILE="")
+    assert result.returncode == 2
+    assert "no auth.json" in result.stderr
+    (account / "auth.json").write_text("{}\n")
+    result, trace = run("--dry-run", SYNTH_ENV_FILE="")
+    assert result.returncode == 0, result.stderr
+    assert "train --dry-run" in trace
