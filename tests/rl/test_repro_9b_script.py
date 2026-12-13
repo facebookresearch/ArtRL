@@ -157,3 +157,34 @@ def test_backend_follows_the_gpu_and_the_flag(dry_run):
     assert "SWE_GEN_BACKEND" not in out
     out = dry_run("--rewriter", "codex", "--gen-backend", "torchtitan_wrapper").stdout
     assert "| SWE_GEN_BACKEND=torchtitan_wrapper\n" in out
+
+
+def fake_cuda(root, nvcc_release, cudart):
+    (root / "bin").mkdir(parents=True)
+    (root / "include").mkdir()
+    nvcc = root / "bin/nvcc"
+    nvcc.write_text(
+        f"#!/usr/bin/env bash\necho 'Cuda compilation tools, release {nvcc_release}, V{nvcc_release}.88'\n"
+    )
+    nvcc.chmod(0o755)
+    (root / "include/cuda_runtime_api.h").write_text(
+        f"#define CUDART_VERSION  {cudart}\n"
+    )
+    return root
+
+
+def test_cuda_home_must_pair_nvcc_with_its_headers(dry_run, tmp_path):
+    good = fake_cuda(tmp_path / "good", "13.0", 13000)
+    result = dry_run("--rewriter", "codex", "--cuda-home", str(good))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"| CUDA_HOME={good}\n" in result.stdout
+    bad = fake_cuda(tmp_path / "bad", "13.4", 13000)
+    result = dry_run("--rewriter", "codex", "--cuda-home", str(bad))
+    assert result.returncode == 2
+    assert "MISSING: --cuda-home" in result.stderr
+    # From the environment too, and left out of the run config when unset.
+    assert (
+        f"| CUDA_HOME={good}\n"
+        in dry_run("--rewriter", "codex", CUDA_HOME=str(good)).stdout
+    )
+    assert "CUDA_HOME=" not in dry_run("--rewriter", "codex").stdout.split("== 6.")[1]

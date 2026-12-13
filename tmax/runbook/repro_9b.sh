@@ -64,6 +64,8 @@ Options:
                       claude-account when Claude Code is signed in, else codex when
                       the codex CLI is signed in; or name one of the three
   --codex-model NAME  model for --rewriter codex (default: model in its config.toml)
+  --cuda-home DIR     CUDA toolkit kernels compile with (default: $CUDA_HOME, else the
+                      venv's when its nvcc matches its headers; cuda_home.sh builds one)
   --gen-backend NAME  SWE_GEN_BACKEND for the generators (default: the recipe's,
                       vllm_native on B300, where the recipe's backend trips an FA4 assert)
   --dry-run | --prepare-only | -h
@@ -71,7 +73,7 @@ EOF
 }
 
 ROOT="" VENV="" MODEL="" CKPT_ROOT="" WORK="" PREPARED_DIR="" SEED_CONFIG="" TB21="" GPUS="" TRAINER_GPUS=""
-REWRITER=auto CODEX_MODEL="" GEN_BACKEND=""
+REWRITER=auto CODEX_MODEL="" GEN_BACKEND="" CUDA_DIR=${CUDA_HOME:-}
 PROFILE_NAME=qwen35-9b-local MODE=run
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -89,6 +91,7 @@ while [ $# -gt 0 ]; do
         --rewriter) REWRITER=$2; shift 2 ;;
         --codex-model) CODEX_MODEL=$2; shift 2 ;;
         --gen-backend) GEN_BACKEND=$2; shift 2 ;;
+        --cuda-home) CUDA_DIR=$2; shift 2 ;;
         --dry-run) MODE=dry; shift ;;
         --prepare-only) MODE=prepare; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -285,6 +288,19 @@ fi
 # the 9B paper run's load per GPU: 1904 rollouts over 64 generators, 445 eval rollouts over 32.
 CONC=$(((1904 * NGEN + 32) / 64))
 EVAL_CONC=$(((445 + 16) / 32))
+if [ -n "$CUDA_DIR" ]; then
+    CUDA_DIR=$(abspath "$CUDA_DIR")
+    nvcc_v=$("$CUDA_DIR/bin/nvcc" --version 2>/dev/null | sed -n 's/.*release \([0-9]*\.[0-9]*\).*/\1/p' || true)
+    hdr_v=$(sed -n 's/^#define CUDART_VERSION *\([0-9]*\).*/\1/p' "$CUDA_DIR/include/cuda_runtime_api.h" 2>/dev/null || true)
+    if [ -n "$nvcc_v" ] && [ -n "$hdr_v" ] && [ "$nvcc_v" = "$((hdr_v / 1000)).$((hdr_v % 1000 / 10))" ]; then
+        ok "CUDA_HOME $CUDA_DIR (nvcc $nvcc_v)"
+    else
+        problem "--cuda-home $CUDA_DIR: an nvcc matching its cudart headers (bash $HERE/cuda_home.sh VENV DIR builds one)"
+    fi
+else
+    echo "  CUDA_HOME unset: launch_9b.sh uses the venv's toolkit if its nvcc matches its headers"
+    echo "  (if not, build one: CUDA_HOME=\$(bash $HERE/cuda_home.sh $VENV DIR), or pass --cuda-home)"
+fi
 if [ -z "$GEN_BACKEND" ] && command -v nvidia-smi >/dev/null \
     && nvidia-smi --query-gpu=name --format=csv,noheader -i "$GPUS" 2>/dev/null | grep -q B300; then
     GEN_BACKEND=vllm_native
@@ -344,6 +360,7 @@ SWE_ROLLOUT_CONCURRENCY=$CONC
 SWE_EVAL_ROLLOUT_CONCURRENCY=$EVAL_CONC
 SWE_NUM_EVAL_ROLLOUT_WORKERS=$EVAL_CONC
 ${GEN_BACKEND:+SWE_GEN_BACKEND=$GEN_BACKEND}
+${CUDA_DIR:+CUDA_HOME=$CUDA_DIR}
 EOF
     case "$REWRITER" in
         claude)

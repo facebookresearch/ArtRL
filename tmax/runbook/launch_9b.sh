@@ -106,15 +106,31 @@ fi
 
 . "$TRL_VENV/bin/activate"
 # FlashInfer and the vLLM kernels compile at first use with CUDA_HOME's nvcc, else
-# the first nvcc on PATH. The venv ships the CUDA 13 toolchain its torch was built
-# for; an older nvcc found first (a conda base's CUDA 12.8 on B300) cannot target
-# sm_103a and fails the eval engine's first FlashInfer build. Use the venv's unless
-# CUDA_HOME is set.
-_venv_cuda=$(ls -d "$TRL_VENV"/lib/python3*/site-packages/nvidia/cu13 2>/dev/null | head -1)
-if [ -z "${CUDA_HOME:-}" ] && [ -x "$_venv_cuda/bin/nvcc" ]; then
-    export CUDA_HOME=$_venv_cuda
-    export PATH="$CUDA_HOME/bin:$PATH"
+# the first nvcc on PATH, against the headers next to it; CCCL refuses an nvcc
+# whose major.minor differs from those headers' cudart. Neither fallback is safe
+# on its own: an older nvcc on PATH (a conda base's CUDA 12.8) cannot target B300's
+# sm_103a, and the venv's CUDA wheels can pair nvcc 13.4 with cudart 13.0 headers.
+# So the venv's toolchain is used only when the two agree; otherwise set CUDA_HOME
+# to a matching toolkit (cuda_home.sh builds one) before the first build fails.
+_cuda_ok() {  # dir: its nvcc and its cudart headers are one major.minor
+    local nvcc hdr
+    nvcc=$("$1/bin/nvcc" --version 2>/dev/null | sed -n 's/.*release \([0-9]*\.[0-9]*\).*/\1/p')
+    hdr=$(sed -n 's/^#define CUDART_VERSION *\([0-9]*\).*/\1/p' "$1/include/cuda_runtime_api.h" 2>/dev/null)
+    [ -n "$nvcc" ] && [ -n "$hdr" ] && [ "$nvcc" = "$((hdr / 1000)).$((hdr % 1000 / 10))" ]
+}
+if [ -z "${CUDA_HOME:-}" ]; then
+    _venv_cuda=$(ls -d "$TRL_VENV"/lib/python3*/site-packages/nvidia/cu13 2>/dev/null | head -1)
+    if [ -n "$_venv_cuda" ] && _cuda_ok "$_venv_cuda"; then
+        export CUDA_HOME=$_venv_cuda
+    else
+        echo "[launch] WARNING: CUDA_HOME is unset and the venv's nvcc does not match its headers;" >&2
+        echo "[launch]   a kernel built at first use may fail. Build a matching toolkit and set CUDA_HOME:" >&2
+        echo "[launch]   CUDA_HOME=\$(bash $HERE/cuda_home.sh $TRL_VENV <dir>)" >&2
+    fi
+elif ! _cuda_ok "$CUDA_HOME"; then
+    echo "[launch] WARNING: CUDA_HOME=$CUDA_HOME: its nvcc and cudart headers differ in version" >&2
 fi
+[ -z "${CUDA_HOME:-}" ] || export PATH="$CUDA_HOME/bin:$PATH"
 echo "[launch] CUDA_HOME=${CUDA_HOME:-<unset>} nvcc=$(command -v nvcc || echo none)"
 cd "$TRL_TT"
 
