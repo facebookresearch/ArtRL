@@ -105,6 +105,17 @@ if [ -z "${DAYTONA_API_KEY:-}" ]; then
 fi
 
 . "$TRL_VENV/bin/activate"
+# FlashInfer and the vLLM kernels compile at first use with CUDA_HOME's nvcc, else
+# the first nvcc on PATH. The venv ships the CUDA 13 toolchain its torch was built
+# for; an older nvcc found first (a conda base's CUDA 12.8 on B300) cannot target
+# sm_103a and fails the eval engine's first FlashInfer build. Use the venv's unless
+# CUDA_HOME is set.
+_venv_cuda=$(ls -d "$TRL_VENV"/lib/python3*/site-packages/nvidia/cu13 2>/dev/null | head -1)
+if [ -z "${CUDA_HOME:-}" ] && [ -x "$_venv_cuda/bin/nvcc" ]; then
+    export CUDA_HOME=$_venv_cuda
+    export PATH="$CUDA_HOME/bin:$PATH"
+fi
+echo "[launch] CUDA_HOME=${CUDA_HOME:-<unset>} nvcc=$(command -v nvcc || echo none)"
 cd "$TRL_TT"
 
 # Core TorchTitan is NOT installed into the venv: it is imported from the
