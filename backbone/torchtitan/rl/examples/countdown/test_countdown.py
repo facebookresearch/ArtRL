@@ -252,7 +252,8 @@ def test_trace_author_verifies_direction_and_repeats():
     )
 
 
-def test_trace_cli_reads_rollouts_and_memory_not_validation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("cli", ["codex", "claude"])
+def test_trace_cli_reads_rollouts_and_memory_not_validation(cli, tmp_path, monkeypatch):
     item = dict(
         id="task",
         label="task",
@@ -274,11 +275,15 @@ def test_trace_cli_reads_rollouts_and_memory_not_validation(tmp_path, monkeypatc
         assert "VALIDATION_SECRET" not in prompt
         assert "STUDENT_TRACE" in prompt and '"target": 30' in prompt
         assert '"mixed_peers": [{"numbers": [2, 3, 5, 7]' in prompt
+        assert cmd[0] == cli
         reply = [dict(id="task", numbers=[2, 3, 5, 7], target=17, solution="2+3+5+7")]
-        return author.subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(reply))
+        out = json.dumps(reply)
+        if cli == "claude":
+            out = json.dumps({"result": out, "total_cost_usd": 0.01})
+        return author.subprocess.CompletedProcess(cmd, 0, stdout=out)
 
     monkeypatch.setattr(author.subprocess, "run", run)
     chosen, _ = author.cli_author(
-        "trace", [item], tmp_path / "author/sessions/00001", None, 60
+        "trace", [item], tmp_path / "author/sessions/00001", None, 60, cli
     )
     assert chosen["task"]["target"] == 17 and item["past"][0]["target"] == 30

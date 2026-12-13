@@ -115,22 +115,23 @@ Print accuracy, mixed-group counts, and rewrite stats anytime with `python -m ex
 
 ### 3. Run the Countdown demo: ART-RL vs Fixed-task RL in one command
 
-Train Qwen3-0.6B from 128 random five-number tasks it solves about 1% of the time, with and
-without a Codex task author, for 80 steps each (about 20 minutes on two B300s with the arms
-in parallel). In our run, ART-RL reached **27.5%** five-number and **16.4%** six-number
-pass@1 versus **14.3%** and **7.2%** for Fixed-task RL, and led on every held-out set in
-three seeds. The author's rewrites cut unreachable tasks down to three numbers and then add
-one number at a time, reaching six.
+One command trains Qwen3-0.6B twice on the same 128 random five-number Countdown tasks for 80
+steps: once on the fixed pool, and once with Codex rewriting the tasks online (about 20
+minutes on two GPUs). Pass@1 on held-out problems, step 0 → step 80:
 
-After [environment setup and Codex login](backbone/torchtitan/rl/examples/countdown/README.md),
-run from the repository root with a fresh output directory.
+| Held-out set | Fixed-task RL | ART-RL |
+| --- | ---: | ---: |
+| 4 numbers | 8.0% → 41.4% | 8.0% → **62.1%** |
+| 5 numbers | 1.2% → 14.3% | 1.2% → **27.5%** |
+| 6 numbers | 0.0% → 7.2% | 0.0% → **16.4%** |
 
 ```bash
 CD_MODEL=/path/to/Qwen3-0.6B RL_GPUS=0,0 ART_GPUS=1,1 \
   backbone/torchtitan/rl/examples/countdown/demo.sh "$HOME/experiments/countdown-demo"
 ```
 
-See the [setting, per-seed results and the curriculum the author wrote](backbone/torchtitan/rl/examples/countdown/README.md#run-the-demo-art-rl-vs-fixed-task-rl-in-80-steps).
+Setup, per-seed results and the curriculum the author wrote are in the
+[Countdown README](backbone/torchtitan/rl/examples/countdown/README.md).
 
 ## Reproduce Our Paper
 

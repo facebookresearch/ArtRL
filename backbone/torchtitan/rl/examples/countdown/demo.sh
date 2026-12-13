@@ -14,7 +14,22 @@ ROOT=$(realpath -m "${1:?supply a fresh experiment directory}")
 CD_MODEL=$(realpath "$CD_MODEL")
 export CD_MODEL
 test -f "$CD_MODEL/config.json" || { echo "Missing $CD_MODEL/config.json" >&2; exit 1; }
-codex login status
+# The ART-RL author runs on Codex; fall back to Claude Code when Codex is unusable.
+AUTHOR_CLI=${AUTHOR_CLI:-}
+if [ -z "$AUTHOR_CLI" ]; then
+  if command -v codex >/dev/null && codex login status >/dev/null 2>&1; then
+    AUTHOR_CLI=codex
+  elif command -v claude >/dev/null; then
+    echo "WARNING: the Codex CLI is missing or not logged in (run 'codex login')." >&2
+    echo "WARNING: using Claude Code as the ART-RL task author; results may differ." >&2
+    AUTHOR_CLI=claude
+  else
+    echo "ART-RL needs a task-author CLI: run 'codex login', or install Claude Code" >&2
+    echo "('claude'), or set AUTHOR_CLI=codex|claude." >&2
+    exit 1
+  fi
+fi
+echo "ART-RL task author: $AUTHOR_CLI"
 DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$DIR/../../../../.."
 PY=${PY:-python}
@@ -31,8 +46,8 @@ run_fixed() {
 }
 run_art() {
   WANDB_RUN_NAME="$WANDB_RUN_GROUP-art" RL_GPUS="${ART_GPUS:-$RL_GPUS}" \
-    "$DIR/run.sh" "$ROOT/art" artrl --author trace --parallel 4 --batch 8 --poll 0.5 \
-    --flush-seconds 1 --max-rewrites 16
+    "$DIR/run.sh" "$ROOT/art" artrl --author trace --cli "$AUTHOR_CLI" --parallel 4 --batch 8 \
+    --poll 0.5 --flush-seconds 1 --max-rewrites 16
 }
 if [ -n "${ART_GPUS:-}" ]; then
   run_fixed &
