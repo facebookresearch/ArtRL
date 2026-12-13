@@ -67,7 +67,7 @@ keeps the archived Debian security repository in the environments and test
 setup for `qemu-startup` and `qemu-alpine-ssh`. The other 87 rows are
 unchanged. An unknown digest generates a warning.
 
-### Rewriter sign-in, hosts without systemd, B300
+### Rewriter sign-in and hosts without systemd
 
 The rewriter needs one of three credentials. `repro_9b.sh` takes the first one
 available and prints which (`--rewriter auto`, the default); `--rewriter NAME`
@@ -91,29 +91,36 @@ manager), `start.sh` starts the trainer and the evolve loop as detached processe
 `<root>/train-launch.log`. They outlive the shell that started them, but not a
 reboot. `ART_RL_NO_SYSTEMD=1` selects this path on a host that has a manager.
 
-On B300 the script sets `SWE_GEN_BACKEND=vllm_native` by itself; `--gen-backend`
-overrides it.
+### One 8-GPU B300 host
 
-Kernels (FlashInfer, vLLM) compile at first use with `CUDA_HOME`'s `nvcc`, which
-must match the cudart headers beside it. Without a system CUDA toolkit of the venv's
-version this is easy to miss: an older `nvcc` earlier on `PATH` (a conda base's CUDA
-12.8, say) cannot target the B300's `sm_103a`, and the venv's own CUDA wheels can
-pair `nvcc` 13.4 with cudart 13.0 headers, which CCCL refuses. Either way the TB2.1
-eval engine dies on its first FlashInfer build. `cuda_home.sh` builds a matching
-toolkit outside the venv; pass it as `--cuda-home` (or export `CUDA_HOME`):
+The paper run used 16 hosts; one 8-GPU host runs the same recipe and batch with
+`--trainer-gpus 3`: GPUs 0-2 train (FSDP 3), GPUs 3-6 are four rollout
+generators, and GPU 7 runs the TB2.1 evaluation. Steps take longer than on the
+paper's 16 hosts.
 
 ```bash
+# Kernels compile at first use and need an nvcc matching its CUDA headers (below).
 CUDA_HOME=$(bash tmax/runbook/cuda_home.sh /abs/venv /abs/cuda-13.0)
-```
 
-For example, one 8-GPU host with three trainer GPUs, four generators and one
-evaluation GPU:
-
-```bash
 bash tmax/runbook/repro_9b.sh --root /abs/exp/qwen35-9b --venv /abs/venv \
-    --model /abs/Qwen3.5-9B --ckpt-root /abs/local-ckpt --trainer-gpus 3 \
-    --cuda-home "$CUDA_HOME" --dry-run
+    --model /abs/Qwen3.5-9B --ckpt-root /abs/local-ckpt \
+    --trainer-gpus 3 --cuda-home "$CUDA_HOME" --dry-run   # then without --dry-run
 ```
+
+Two things differ from the paper's hosts, and both fail only once the engines
+are up, so they are checked before launch:
+
+- **Generation backend.** B300 needs `SWE_GEN_BACKEND=vllm_native`; the script
+  sets it when it sees a B300 (`--gen-backend` overrides).
+- **CUDA toolkit.** FlashInfer and vLLM compile kernels with `CUDA_HOME`'s `nvcc`
+  against the headers next to it, and CCCL refuses a pair of different versions.
+  An older `nvcc` on `PATH` (a conda CUDA 12.8) cannot target B300's `sm_103a`,
+  and the venv's CUDA wheels can pair `nvcc` 13.4 with 13.0 headers; either way
+  the TB2.1 eval engine dies on its first FlashInfer build. `cuda_home.sh` builds
+  a matching toolkit outside the venv, and `repro_9b.sh --cuda-home` checks it.
+
+A 9B checkpoint is about 100 GB. One is written every 2 steps and the last two
+plus every 20th are kept, about 2.2 TB over 400 steps: size `--ckpt-root` for it.
 
 ## Multi-node launch (Slurm / Monarch TCP)
 
