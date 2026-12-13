@@ -8,6 +8,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -31,6 +32,7 @@ def dry_run(tmp_path):
     script(
         tools / "nvidia-smi",
         'case "$*" in *name*) for i in 0 1 2 3 4 5 6 7; do echo "${GPU_NAME:-NVIDIA B300 SXM6 AC}"; done ;;\n'
+        '  *memory.total*) echo "${GPU_MEM_MIB:-275040}" ;;\n'
         "  *) seq 0 7 ;; esac\n",
     )
     script(tmp_path / "venv/bin/python", "exit 0\n")
@@ -190,3 +192,76 @@ def test_cuda_home_must_pair_nvcc_with_its_headers(dry_run, tmp_path):
         in dry_run("--rewriter", "codex", CUDA_HOME=str(good)).stdout
     )
     assert "CUDA_HOME=" not in dry_run("--rewriter", "codex").stdout.split("== 6.")[1]
+
+
+def qwen35_9b(model):
+    """The Qwen3.5-9B shapes the KV sizing reads, and 18 GiB of (sparse) weights."""
+    layers = (["linear_attention"] * 3 + ["full_attention"]) * 8
+    (model / "config.json").write_text(
+        json.dumps(
+            {
+                "text_config": {
+                    "num_hidden_layers": 32,
+                    "layer_types": layers,
+                    "num_key_value_heads": 4,
+                    "head_dim": 256,
+                }
+            }
+        )
+    )
+    with open(model / "model.safetensors", "wb") as f:
+        f.truncate(19_306_000_000)
+
+
+JQ = shutil.which("jq")
+
+
+@pytest.mark.skipif(JQ is None, reason="needs jq")
+def test_b300_sizes_concurrency_from_its_kv_cache(dry_run, tmp_path):
+    qwen35_9b(tmp_path / "model")
+    out = dry_run("--rewriter", "codex", "--trainer-gpus", "3", JQ_BIN=JQ).stdout
+    # vLLM reported 6,464,947 KV tokens per B300 at 0.85: 126 rollouts of 50K each.
+    assert "SWE_ROLLOUT_CONCURRENCY=504\n" in out
+    assert "SWE_EVAL_ROLLOUT_CONCURRENCY=126\n" in out
+    assert "SWE_NUM_EVAL_ROLLOUT_WORKERS=16\n" in out
+    assert "SWE_MAX_NUM_SEQS=126\n" in out
+    out = dry_run(
+        "--rewriter",
+        "codex",
+        "--trainer-gpus",
+        "3",
+        "--avg-context",
+        "102400",
+        JQ_BIN=JQ,
+    ).stdout
+    assert "SWE_ROLLOUT_CONCURRENCY=252\n" in out
+    out = dry_run(
+        "--rewriter",
+        "codex",
+        "--trainer-gpus",
+        "3",
+        "--rollout-concurrency",
+        "200",
+        JQ_BIN=JQ,
+    ).stdout
+    assert "SWE_ROLLOUT_CONCURRENCY=200\n" in out
+
+
+@pytest.mark.skipif(JQ is None, reason="needs jq")
+def test_h100_keeps_the_paper_runs_per_gpu_load(dry_run, tmp_path):
+    # An H100's KV cache holds about 27 rollouts of 50K, under the paper's 30 per
+    # GPU, so the paper's numbers stand: 1904 over 64 generators is 29.75 each.
+    qwen35_9b(tmp_path / "model")
+    out = dry_run(
+        "--rewriter",
+        "codex",
+        "--trainer-gpus",
+        "3",
+        GPU_NAME="NVIDIA H100 80GB HBM3",
+        GPU_MEM_MIB="81559",
+        JQ_BIN=JQ,
+    ).stdout
+    assert "SWE_ROLLOUT_CONCURRENCY=119\n" in out  # (1904 * 4 + 32) // 64
+    assert "SWE_EVAL_ROLLOUT_CONCURRENCY=14\n" in out
+    assert "SWE_NUM_EVAL_ROLLOUT_WORKERS=14\n" in out
+    assert "SWE_MAX_NUM_SEQS" not in out

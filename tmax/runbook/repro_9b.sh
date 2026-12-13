@@ -64,6 +64,10 @@ Options:
                       claude-account when Claude Code is signed in, else codex when
                       the codex CLI is signed in; or name one of the three
   --codex-model NAME  model for --rewriter codex (default: model in its config.toml)
+  --avg-context N     average tokens a rollout holds in KV, to size concurrency
+                      on GPUs larger than the paper's H100s (default 51200)
+  --rollout-concurrency N, --eval-concurrency N
+                      set those instead of sizing them
   --cuda-home DIR     CUDA toolkit kernels compile with (default: $CUDA_HOME, else the
                       venv's when its nvcc matches its headers; cuda_home.sh builds one)
   --gen-backend NAME  SWE_GEN_BACKEND for the generators (default: the recipe's,
@@ -74,6 +78,7 @@ EOF
 
 ROOT="" VENV="" MODEL="" CKPT_ROOT="" WORK="" PREPARED_DIR="" SEED_CONFIG="" TB21="" GPUS="" TRAINER_GPUS=""
 REWRITER=auto CODEX_MODEL="" GEN_BACKEND="" CUDA_DIR=${CUDA_HOME:-}
+AVG_CONTEXT=51200 CONC_SET="" EVAL_CONC_SET=""
 PROFILE_NAME=qwen35-9b-local MODE=run
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -92,6 +97,9 @@ while [ $# -gt 0 ]; do
         --codex-model) CODEX_MODEL=$2; shift 2 ;;
         --gen-backend) GEN_BACKEND=$2; shift 2 ;;
         --cuda-home) CUDA_DIR=$2; shift 2 ;;
+        --avg-context) AVG_CONTEXT=$2; shift 2 ;;
+        --rollout-concurrency) CONC_SET=$2; shift 2 ;;
+        --eval-concurrency) EVAL_CONC_SET=$2; shift 2 ;;
         --dry-run) MODE=dry; shift ;;
         --prepare-only) MODE=prepare; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -285,9 +293,61 @@ if [ "$NGEN" -lt 1 ]; then
     problem "--gpus $GPUS leaves no generator after $TRAINER_GPUS trainer + 1 eval GPU"
     NGEN=1
 fi
-# the 9B paper run's load per GPU: 1904 rollouts over 64 generators, 445 eval rollouts over 32.
+# Rollout concurrency. The 9B paper run's load per GPU, on H100, was 1904 rollouts
+# over 64 generators and 445 eval rollouts over 32: about 30 and 14 per GPU. A GPU
+# with more memory holds more: when a generator's KV cache holds more rollouts of
+# --avg-context tokens (rollouts average 40-50K) than the paper's 30, each generator
+# and eval GPU gets as many as its KV cache holds. On an H100 it holds about 27 at
+# 50K, so the paper's numbers stand there (1904 and 445 on its layout); on a B300
+# it holds about 126.
+#   KV tokens = (GPU memory x SWE_GPU_MEM_LIMIT - weights - 5 GiB) / bytes per token
+# where 5 GiB is vLLM's non-torch memory and peak activation and a token costs
+# 2 (K, V) x kv heads x head dim x 2 bytes in each full-attention layer, less 4%
+# for the linear-attention state that shares the pool (Qwen3.5: vLLM reported
+# 6,464,947 tokens on a B300 at 0.85; this gives 6.44M).
+kv_tokens_per_gpu() {  # GPU index -> KV tokens one single-GPU engine holds, or nothing
+    local mem limit weights per_tok cfg
+    mem=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits -i "$1" 2>/dev/null | head -1) || return 0
+    limit=$(sed -n 's/^SWE_GPU_MEM_LIMIT=//p' "$RECIPE" | tail -1)
+    weights=$(du -cb "$MODEL"/*.safetensors 2>/dev/null | tail -1 | cut -f1)
+    cfg=$MODEL/config.json
+    [ -n "$JQ" ] && [ -f "$cfg" ] || return 0
+    per_tok=$("$JQ" -r '(.text_config // .) as $t
+        | ([$t.layer_types[]? | select(. == "full_attention")] | length) as $full
+        | (if $full > 0 then $full else ($t.num_hidden_layers // 0) end) as $n
+        | ($t.head_dim // (($t.hidden_size // 0) / (($t.num_attention_heads // 1)))) as $hd
+        | $n * 2 * ($t.num_key_value_heads // 0) * $hd * 2' "$cfg" 2>/dev/null) || return 0
+    [[ "$mem" =~ ^[0-9]+$ ]] && [ -n "$limit" ] && [[ "${weights:-}" =~ ^[0-9]+$ ]] \
+        && [ "${per_tok%.*}" -gt 0 ] 2>/dev/null || return 0
+    awk -v m="$mem" -v l="$limit" -v w="$weights" -v b="$per_tok" 'BEGIN {
+        kv = m * 1048576 * l - w - 5 * 1073741824
+        if (kv > 0) printf "%d\n", kv / b * 0.96 }'
+}
+GEN_GPU=$(cut -d, -f"$((TRAINER_GPUS + 1))" <<< "$GPUS")
+EVAL_GPU=$(cut -d, -f"$NGPU" <<< "$GPUS")
+KV_GEN=$(kv_tokens_per_gpu "$GEN_GPU")
+KV_EVAL=$(kv_tokens_per_gpu "$EVAL_GPU")
+[[ "$AVG_CONTEXT" =~ ^[1-9][0-9]*$ ]] || { echo "--avg-context must be a positive integer" >&2; exit 2; }
+PER_GEN=$(((1904 + 63) / 64)) PER_EVAL=$(((445 + 31) / 32))
 CONC=$(((1904 * NGEN + 32) / 64))
 EVAL_CONC=$(((445 + 16) / 32))
+CONC_WHY="the 9B paper run's per-GPU load"
+if [ -n "$KV_GEN" ] && [ $((KV_GEN / AVG_CONTEXT)) -gt "$PER_GEN" ]; then
+    PER_GEN=$((KV_GEN / AVG_CONTEXT))
+    CONC=$((PER_GEN * NGEN))
+    CONC_WHY="KV cache: ~$KV_GEN tokens per generator / $AVG_CONTEXT"
+    if [ -n "$KV_EVAL" ] && [ $((KV_EVAL / AVG_CONTEXT)) -gt "$PER_EVAL" ]; then
+        PER_EVAL=$((KV_EVAL / AVG_CONTEXT))
+        EVAL_CONC=$((PER_EVAL < 445 ? PER_EVAL : 445))
+    fi
+fi
+[ -z "$CONC_SET" ] || { CONC=$CONC_SET; PER_GEN=$(((CONC + NGEN - 1) / NGEN)); CONC_WHY="--rollout-concurrency"; }
+[ -z "$EVAL_CONC_SET" ] || { EVAL_CONC=$EVAL_CONC_SET; PER_EVAL=$EVAL_CONC; }
+# The recipe's SWE_MAX_NUM_SEQS (48) caps how many sequences one engine schedules,
+# eval engines included; raise it when a GPU is given more.
+MAX_SEQS=$(sed -n 's/^SWE_MAX_NUM_SEQS=//p' "$RECIPE" | tail -1)
+NEED_SEQS=$((PER_GEN > PER_EVAL ? PER_GEN : PER_EVAL))
+[ "$NEED_SEQS" -gt "${MAX_SEQS:-0}" ] && MAX_SEQS=$NEED_SEQS || MAX_SEQS=""
 if [ -n "$CUDA_DIR" ]; then
     CUDA_DIR=$(abspath "$CUDA_DIR")
     nvcc_v=$("$CUDA_DIR/bin/nvcc" --version 2>/dev/null | sed -n 's/.*release \([0-9]*\.[0-9]*\).*/\1/p' || true)
@@ -307,7 +367,8 @@ if [ -z "$GEN_BACKEND" ] && command -v nvidia-smi >/dev/null \
 fi
 echo "  GPUs [$GPUS]: trainer FSDP $TRAINER_GPUS, $NGEN single-GPU generator(s), 1 TB2.1 eval GPU"
 [ -z "$GEN_BACKEND" ] || echo "  generator backend $GEN_BACKEND (SWE_GEN_BACKEND; the 9B paper run, on H100: torchtitan_wrapper)"
-echo "  rollout concurrency $CONC (the 9B paper run 1904 on 64), eval $EVAL_CONC (the 9B paper run 445 on 32)"
+echo "  rollout concurrency $CONC ($CONC_WHY; the 9B paper run 1904 on 64 H100s), eval $EVAL_CONC (the 9B paper run 445 on 32)"
+[ -z "$MAX_SEQS" ] || echo "  SWE_MAX_NUM_SEQS $MAX_SEQS per engine (recipe 48)"
 echo "  the 9B paper run had 24 trainer + 64 generator + 32 eval GPUs on 16 hosts; same batch"
 echo "  (32 x 12, off-policy 5) here, so each step and each eval pass take far longer"
 
@@ -358,7 +419,8 @@ SWE_DP_SHARD=$TRAINER_GPUS
 SWE_NUM_GENERATORS=$NGEN
 SWE_ROLLOUT_CONCURRENCY=$CONC
 SWE_EVAL_ROLLOUT_CONCURRENCY=$EVAL_CONC
-SWE_NUM_EVAL_ROLLOUT_WORKERS=$EVAL_CONC
+SWE_NUM_EVAL_ROLLOUT_WORKERS=$((EVAL_CONC < 16 ? EVAL_CONC : 16))
+${MAX_SEQS:+SWE_MAX_NUM_SEQS=$MAX_SEQS}
 ${GEN_BACKEND:+SWE_GEN_BACKEND=$GEN_BACKEND}
 ${CUDA_DIR:+CUDA_HOME=$CUDA_DIR}
 EOF
