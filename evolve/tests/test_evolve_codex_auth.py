@@ -115,12 +115,3 @@ def test_local_harness_without_a_cli_fails_loudly(monkeypatch):
     except FileNotFoundError:
         return
     raise AssertionError("expected FileNotFoundError")
-
-
-def test_session_records_a_codex_account_sign_in_as_chatgpt(tmp_path, monkeypatch):
-    monkeypatch.delenv("EVOLVE_CODEX_AUTH_FILE", raising=False)
-    agent = ec.REWRITER_AGENTS["codex"]
-    monkeypatch.setattr(ec, "ACCOUNT_HOME", None)
-    assert agent.authentication() == "api_key"
-    monkeypatch.setattr(ec, "ACCOUNT_HOME", str(tmp_path))
-    assert agent.authentication() == "chatgpt"

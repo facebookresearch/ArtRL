@@ -1477,7 +1477,7 @@ class CodexAgent:
         return CODEX_MODEL
 
     def authentication(self) -> str:
-        if os.environ.get("EVOLVE_CODEX_AUTH_FILE") or ACCOUNT_HOME:
+        if os.environ.get("EVOLVE_CODEX_AUTH_FILE"):
             return "chatgpt"
         return "api_key"
 
