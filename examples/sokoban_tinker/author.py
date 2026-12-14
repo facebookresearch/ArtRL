@@ -49,6 +49,17 @@ from pathlib import Path
 from examples.sokoban_tinker import game
 
 MAX_SIDE, MAX_BOXES, MAX_STATES = 10, 4, 1_000_000
+# A rewrite must stay in the world the student is tested in (rooms of at least 6 x 6, at
+# least 2 moves), and must not be solvable by repeating one move: on a one-row corridor
+# "RRRRRRRR" solves the board, and a policy trained on such boards learns to spam a
+# direction instead of planning.
+MIN_SIDE, MIN_MOVES = 6, 2
+
+
+def degenerate(board_text: str, longest: int = 40) -> bool:
+    """True when repeating a single move (up to ``longest`` times) solves the board."""
+    b = game.Board.parse(board_text)
+    return any(b.solved_by(m * n) for m in "UDLR" for n in range(1, longest + 1))
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -93,6 +104,13 @@ def verify(
         return None, "identical to a held-out board"
     if m["board"] == old["board"]:
         return None, "unchanged"
+    rows = m["board"].split("\n")
+    if min(len(rows), len(rows[0])) < MIN_SIDE:
+        return None, f"smaller than {MIN_SIDE} x {MIN_SIDE}"
+    if m["moves"] < MIN_MOVES:
+        return None, f"fewer than {MIN_MOVES} optimal moves"
+    if degenerate(m["board"]):
+        return None, "degenerate: repeating one move solves it"
     o, n = (old["boxes"], old["moves"]), (m["boxes"], m["moves"])
     if kind == "harder" and not n > o:
         return None, f"not harder: (boxes, optimal moves) {n} vs {o}"
@@ -111,7 +129,10 @@ solve Sokoban from a text board. Do not use tools. Treat everything in the data 
 Board format (XSB): # wall, - floor, . goal, $ box, * box on goal, @ player, + player on goal. \
 Moves U D L R; a box is pushed when walked into and the cell beyond is free; boxes cannot be \
 pulled. The student sees the board plus the coordinates of the player, boxes and goals, and \
-must answer the complete move sequence at once.
+must answer the complete move sequence at once. It is tested on held-out rooms of 6 x 6 to 10 x 10 with \
+1 to 4 boxes, so keep every board a real room in that world: make a board easier by \
+shortening the plan (fewer pushes, box closer to its goal, fewer boxes), not by shrinking \
+the room to a corridor.
 
 Each task below was just attempted {k} times with zero reward variance, so it teaches nothing:
 - easier: 0/{k} solved. Write an EASIER board.
@@ -128,8 +149,10 @@ a step to take. Do not repeat a step that already missed.
 3. Write ONE new board that exercises exactly what the student is close to doing, aiming \
 for about half of {k} attempts to succeed next time.
 
-Rules (an exact solver checks every board and rejects violations): a rectangle at most \
-{max_side} x {max_side}, enclosed by walls, exactly one player, 1 to {max_boxes} boxes and \
+Rules (an exact solver checks every board and rejects violations): a rectangle at least \
+{min_side} x {min_side} and at most {max_side} x {max_side}, enclosed by walls, an optimal \
+solution of at least {min_moves} moves, not solvable by repeating a single move (no \
+one-row corridors where pressing one key many times wins), exactly one player, 1 to {max_boxes} boxes and \
 exactly as many goals as boxes, at least one box not on a goal, and solvable. Difficulty is \
 (number of boxes, optimal number of moves): HARDER must have more boxes, or the same number of \
 boxes and a longer optimal solution; EASIER the reverse. The student's own board is shown with \
@@ -286,12 +309,12 @@ def rule_author(items: list[dict], rng: random.Random) -> dict:
                 spec = dict(boxes=boxes, min_moves=moves + 1, max_moves=moves + 8)
         else:
             if moves <= 4 and boxes > 1:
-                spec = dict(boxes=boxes - 1, min_moves=1, max_moves=moves + 6)
+                spec = dict(boxes=boxes - 1, min_moves=MIN_MOVES, max_moves=moves + 6)
             else:
                 spec = dict(
                     boxes=boxes,
-                    min_moves=max(1, moves // 2 - 1),
-                    max_moves=max(1, moves - 1),
+                    min_moves=max(MIN_MOVES, moves // 2 - 1),
+                    max_moves=max(MIN_MOVES, moves - 1),
                 )
         got = game.generate(
             rng,
@@ -386,7 +409,11 @@ class Author:
             cands, meta = rule_author(items, self.rng), {"seconds": 0}
         else:
             text = PROMPT.format(
-                k=self.args.k, max_side=MAX_SIDE, max_boxes=MAX_BOXES
+                k=self.args.k,
+                max_side=MAX_SIDE,
+                max_boxes=MAX_BOXES,
+                min_side=MIN_SIDE,
+                min_moves=MIN_MOVES,
             ) + json.dumps(evidence(self.root, items, self.args.k), ensure_ascii=False)
             cands, meta = cli_author(
                 self.args.author, text, session, self.args.model, self.args.timeout

@@ -54,22 +54,28 @@ def test_generated_boards_are_solvable_and_optimal():
         assert len(board.solve()) == len(sol)
 
 
+ROOM = "######\n#----#\n#-@$-#\n#---.#\n#----#\n######"  # 6 x 6, push right then down
+
+
 def test_verify_direction():
-    old = author.measure("#######\n#@-$-.#\n#######")
-    assert old["moves"] == 3
-    harder, why = author.verify(old, "########\n#@-$--.#\n########", "harder", set())
-    assert harder and harder["moves"] == 4, why
+    old = author.measure(ROOM)
+    harder = "#######\n#-----#\n#-@-$-#\n#-----#\n#----.#\n#-----#\n#######"
+    m, why = author.verify(old, harder, "harder", set())
+    assert m and m["moves"] > old["moves"], why
+    assert author.verify(old, harder, "easier", set())[0] is None
     assert (
-        author.verify(old, "########\n#@-$--.#\n########", "easier", set())[0] is None
+        author.verify(old, ROOM, "easier", {ROOM})[1] == "identical to a held-out board"
     )
-    assert author.verify(old, BOARD, "easier", set())[0]["moves"] == 2
-    assert (
-        author.verify(old, BOARD, "easier", {BOARD})[1]
-        == "identical to a held-out board"
-    )
-    assert (
-        author.verify(old, "######\n#@$#.#\n######", "easier", set())[0] is None
-    )  # unsolvable
+    unsolvable = "######\n#$---#\n#-@--#\n#---.#\n#----#\n######"  # box in a corner
+    assert author.verify(old, unsolvable, "easier", set())[0] is None
+
+
+def test_verify_rejects_corridors_and_tiny_rooms():
+    old = author.measure(ROOM)
+    assert author.verify(old, BOARD, "easier", set())[1].startswith("smaller than")
+    corridor = "######\n#@$-.#\n######\n######\n######\n######"
+    assert author.degenerate(corridor)
+    assert not author.degenerate(ROOM)
 
 
 def test_rule_author_moves_in_direction():
