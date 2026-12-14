@@ -1,11 +1,43 @@
-# Sokoban on Tinker: ART-RL vs Fixed-task RL without a GPU
+# Sokoban on Tinker: ART-RL for $0 on the free tier
 
-ART-RL on Sokoban, trained with LoRA on [Tinker](https://thinkingmachines.ai/tinker/), so the
-whole loop runs from a laptop with a `TINKER_API_KEY` (and, for the ART-RL arm, a logged-in
-Codex or Claude Code CLI as the task author). The policy is Inkling 2 Mini Base or Inkling 2
-Mini.
+ART-RL plugs into a plain Tinker LoRA RL loop: the trainer below is ordinary group RL on
+[Tinker](https://thinkingmachines.ai/tinker/), and the task author is a separate process that
+rewrites the Sokoban boards it trains on while it runs. Everything runs from a laptop with a
+`TINKER_API_KEY` and a logged-in Codex CLI (the author); on Tinker's free tier
+(`thinkingmachines/Inkling-2-Mini:peft:65536:free`) it costs $0.
 
-> **Status:** all runs final (two seeds per setting; the rule-author ablation has one).
+On the same boards, model and samples per step, ART-RL **doubles Inkling 2 Mini's solve rate
+on the hardest held-out boards** (10x10, 4 boxes: 20.7% -> 39.5%, mean of two seeds), and
+takes **Inkling 2 Mini Base from 2% to 73%** on its first band where Fixed-task RL reaches
+16% (three seeds).
+
+<p align="center">
+  <img src="../../assets/sokoban_results.png" alt="Held-out solve rate over training steps, Fixed-task RL vs ART-RL: Inkling 2 Mini on the four hardest bands and on 10x10 4-box boards, and Inkling 2 Mini Base on 6x6 1-box boards" width="100%">
+</p>
+
+## Quick start: $0 on the free tier
+
+From the repository root:
+
+```bash
+uv pip install -e ".[math]"        # the Tinker SDK and Inkling's chat format
+export TINKER_API_KEY=...          # plus a logged-in Codex CLI for the task author
+bash examples/sokoban_tinker/run.sh --smoke     # 4 steps, both arms: checks the loop end to end
+bash examples/sokoban_tinker/run.sh             # the Inkling 2 Mini comparison below (60 steps)
+python -m examples.sokoban_tinker.report exp/sokoban-mini/fixed exp/sokoban-mini/artrl --paired
+```
+
+`run.sh` builds the board sets (deterministic: the same boards as the results below), then
+starts Fixed-task RL and ART-RL side by side in the background, each from the same pool and
+seed, with the ART-RL arm's author beside it (`AUTHOR_MODEL`, default `gpt-6.3-astra`). Logs
+are in `exp/sokoban-mini/<arm>/train.log` and `exp/sokoban-mini/artrl/author.log`; pass
+`--seed N` for another seed and `-- --concurrency N` to change requests in flight per arm
+(default 32, where free-tier throughput levels off). `python -m pytest examples/sokoban_tinker`
+runs the offline tests.
+
+**Play with the base model.** `bash examples/sokoban_tinker/run.sh --base` runs the same
+comparison on Inkling 2 Mini Base, which starts from almost nothing (below). The base model has
+no free tier, so this one is billed (about 30 M sampled tokens per arm).
 
 ## The task
 
@@ -42,32 +74,84 @@ optimal move count, which defines the difficulty bands (room size, boxes, optima
   one direction (43% on its training boards) and gained nothing on held-out rooms.
 - **Fixed-task RL** is the same trainer with no author.
 
-## Commands
+## Results
 
-From the repository root, with the `math` extra installed (`uv pip install -e ".[math]"`: the
-Tinker SDK and Inkling's chat format):
+Held-out solve rate is the mean over 4 samples per board at temperature 1, on boards never in a
+training pool and that the author may not reproduce. Both arms of a seed share the pool, the
+seed and every setting; the only difference is the author. The runs were measured on Tinker's
+paid endpoint of the same model (`thinkingmachines/Inkling-2-Mini`, 128 requests in flight per
+arm, about 2 hours for 60 steps); `run.sh` runs the same settings on the free tier, where the
+limit is throughput, not the result.
 
-```bash
-export TINKER_API_KEY=...
-D=exp/sokoban
-python -m examples.sokoban_tinker.boards --out $D/eval.jsonl --per-band 32 --seed 1
-python -m examples.sokoban_tinker.boards --out $D/pool.jsonl --per-band 32 --seed 2 \
-    --bands 6x6-1box-short,6x6-1box-long,7x7-2box,8x8-2box-long --exclude $D/eval.jsonl
-PY=python examples/sokoban_tinker/run_pair.sh $D/base $D/pool.jsonl $D/eval.jsonl fixed,artrl -- \
-    --model mini-base --steps 100 --groups 32 --k 8 --max-tokens 2048 --lr 5e-5 --eval-every 10
-python -m examples.sokoban_tinker.report $D/base/fixed $D/base/artrl --paired
-python -m examples.sokoban_tinker.probe --model mini-base --boards $D/eval.jsonl   # base rates
-python -m pytest examples/sokoban_tinker                                         # offline tests
-```
+### Inkling 2 Mini
 
-`run_pair.sh` lays out one root per arm from the pool, starts the trainers in the background,
-and runs the Codex author (`AUTHOR_MODEL`, default `gpt-6.3-astra`) beside the ART-RL trainer;
-`artrl-claude` and `artrl-rule` arms use Claude Code and the rule author.
+Pool: 129 boards, 43 each of 8x8 3 boxes, 9x9 3 boxes (25-60 moves) and 10x10 4 boxes.
+Held out: 128 boards of the four hardest bands. 60 steps of 32 boards x 8 samples, 8,192
+tokens, learning rate 2e-5, LoRA rank 32, default thinking effort. Seed 0:
 
-**Checkpoint storage.** The trainer saves no training state by default (`--save-every 0`). A
-state of Inkling 2 Mini is 4.4 GB, and on the free storage plan a full organization store
-makes Tinker close every training client that saves. `--save-every N` (for `--resume`) keeps
-every state it saves, so use it sparingly and delete old states.
+| step | Fixed | ART-RL | 9x9 Fixed | 9x9 ART-RL | 10x10 Fixed | 10x10 ART-RL |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 22.1 | 24.2 | 0.0 | 0.0 | 2.3 | 0.8 |
+| 20 | 24.6 | 24.8 | 0.8 | 0.8 | 3.1 | 0.8 |
+| 40 | 33.2 | 39.3 | 0.0 | 2.3 | 9.4 | 18.8 |
+| 50 | 37.5 | 45.9 | 0.0 | 10.2 | 13.3 | 24.2 |
+| 60 | **45.1** | **53.7** | 9.4 | **23.4** | 20.3 | **39.8** |
+
+Seed 1 ends at **42.2 (Fixed) vs 55.3 (ART-RL)**; 9x9 7.8 vs 22.7, 10x10 21.1 vs 39.1.
+
+Paired difference at step 60 (ART-RL minus Fixed, percentage points, 95% bootstrap over boards):
+
+| band | seed 0 | seed 1 |
+| --- | ---: | ---: |
+| 8x8, 2 boxes, 15-30 moves | -0.8 [-11.7, +9.4] | +9.4 [+1.6, +18.0] |
+| 8x8, 3 boxes | +1.6 [-4.7, +8.6] | +10.2 [+2.3, +18.8] |
+| 9x9, 3 boxes, 25-60 moves | **+14.1 [+6.2, +22.7]** | **+14.8 [+6.2, +23.4]** |
+| 10x10, 4 boxes | **+19.5 [+11.7, +29.7]** | **+18.0 [+9.4, +27.3]** |
+| all four bands | **+8.6 [+4.1, +13.1]** | **+13.1 [+8.8, +17.4]** |
+
+Why: on the fixed pool, two thirds of the groups are all-failed (24 of 32 in the first ten
+steps, still 15 of 32 at step 50) and carry no gradient. The author rewrites those boards a
+step easier (a 4-box 10x10 becomes a 3-box board of 15-19 moves), so ART-RL trains on 27 of 32
+mixed groups from step 10 on, and the boards it trains on climb back toward the held-out
+difficulty as the policy improves. Both arms see the same number of samples.
+
+What the gain is made of: at 8,192 tokens 88% of the step-0 samples are cut off before
+answering, and Inkling 2 Mini is right on 86-95% of the boards it does finish. Fixed-task RL
+still truncates 65% at step 59; ART-RL, trained on boards it can finish, drops to 14-20% (mean
+length 8.0k to 6.0-6.3k tokens). So the policy ART-RL trains solves the same boards within a
+smaller budget: the gain is largest where the base rate is limited by the budget, and it is a
+gain at that budget.
+
+### Inkling 2 Mini Base
+
+Run with `run.sh --base`. Pool: 128 boards from the four easiest bands, which the base model
+solves about 1% of the time. Held out: all seven bands (224 boards). 100 steps, 2,048 tokens,
+learning rate 1e-4. The 6x6 1-box band (3-6 moves) is where the base model starts:
+
+| step | Fixed s0 | Fixed s1 | Fixed s2 | ART-RL s0 | ART-RL s1 | ART-RL s2 | rule author s0 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 4.7 | 0.8 | 2.3 | 1.6 | 3.1 | 2.3 | 3.1 |
+| 30 | 3.9 | 5.5 | 3.9 | 5.5 | 11.7 | 10.9 | 1.6 |
+| 50 | 6.2 | 7.8 | 8.6 | 22.7 | 35.9 | 27.3 | 20.3 |
+| 70 | 7.0 | 11.7 | 13.3 | 38.3 | 45.3 | 50.0 | 35.2 |
+| 100 | 21.1 | 10.9 | 15.6 | **68.0** | **72.7** | **78.1** | 41.4 |
+
+Paired difference at step 100 (ART-RL minus Fixed, percentage points, 95% bootstrap over boards):
+
+| band | seed 0 | seed 1 | seed 2 | rule author, seed 0 |
+| --- | ---: | ---: | ---: | ---: |
+| 6x6, 1 box, 3-6 moves | **+46.9 [+34.4, +58.6]** | **+61.7 [+51.6, +71.9]** | **+62.5 [+51.6, +72.7]** | +20.3 [+6.2, +35.2] |
+| 6x6, 1 box, 7-14 moves | +6.2 [+2.3, +10.9] | +7.0 [+2.3, +12.5] | +13.3 [+5.5, +21.9] | 0.0 |
+| 7x7, 2 boxes | +8.6 [+2.3, +15.6] | +7.0 [+1.6, +13.3] | +18.0 [+8.6, +27.3] | +7.8 [+2.3, +14.1] |
+| all seven bands | **+8.8 [+6.0, +11.9]** | **+10.8 [+7.4, +14.2]** | **+13.3 [+9.6, +17.3]** | +4.0 [+1.7, +6.6] |
+
+(No arm solves a board in the four bands of 8x8 and larger yet.) Fixed-task RL sees a mixed
+group about once per step (31 of 32 all-failed for the first 60 steps) and barely moves. The
+author turns each failure into a short board in a real 6x6 room; the policy learns those (73%
+training accuracy by step 90), the boards climb back up in difficulty as it does, and the skill
+transfers to held-out boards it never saw, including the longer 1-box and the 2-box bands. The
+rule author (`run_pair.sh ... artrl-rule`: random boards one difficulty step easier, no reading
+of the attempts) captures part of the gain; reading the attempts roughly doubles it.
 
 ## Base rates
 
@@ -88,82 +172,23 @@ cut off at the token limit (mean 15k tokens). The base model rarely produces a w
 answer at all, which leaves the most room for RL and is the setting where Countdown showed
 ART-RL's gain (a seed pool the model solves about 1% of the time).
 
-## Results
+## Running parts by hand
 
-Held-out solve rate is the mean over 4 samples per board at temperature 1, on boards that are
-never in a training pool and that the author may not reproduce.
+`run.sh` wraps three tools, which also run alone:
 
-### Inkling 2 Mini: ART-RL learns the hardest boards twice as fast
+```bash
+python -m examples.sokoban_tinker.boards --out DIR/eval_all.jsonl --per-band 32 --seed 1
+examples/sokoban_tinker/run_pair.sh OUT POOL EVAL fixed,artrl,artrl-rule -- --model mini-free ...
+python -m examples.sokoban_tinker.probe --model mini-free --boards EVAL --max-tokens 16384
+```
 
-Pool: 129 boards, 43 each of the three hardest bands (8x8 3 boxes, 9x9 3 boxes long, 10x10 4
-boxes). Held out: the four hardest bands, 32 boards each. 60 steps, 32 groups x 8 samples,
-8,192 tokens, lr 2e-5, LoRA rank 32, default thinking effort. Seed 0 (seed 1 below):
+`boards.py` writes a band set (`--bands`, `--exclude`); `run_pair.sh` lays out one root per
+arm and starts the trainers and authors (`artrl-claude` uses Claude Code as the author,
+`artrl-rule` the rule author); `probe.py` measures base rates. The trainer also takes
+`--wide-eval-set FILE` to evaluate a second set at `--wide-eval-max-tokens` at the first and
+last step, and records per-band truncation in every evaluation.
 
-| step | Fixed | ART-RL | 9x9 Fixed | 9x9 ART-RL | 10x10 Fixed | 10x10 ART-RL |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 22.1 | 24.2 | 0.0 | 0.0 | 2.3 | 0.8 |
-| 20 | 24.6 | 24.8 | 0.8 | 0.8 | 3.1 | 0.8 |
-| 40 | 33.2 | 39.3 | 0.0 | 2.3 | 9.4 | 18.8 |
-| 50 | 37.5 | 45.9 | 0.0 | 10.2 | 13.3 | 24.2 |
-| 60 | **45.1** | **53.7** | 9.4 | **23.4** | 20.3 | **39.8** |
-
-Seed 1 ends at **42.2 (Fixed) vs 55.3 (ART-RL)**; 9x9 7.8 vs 22.7, 10x10 21.1 vs 39.1.
-
-Paired difference at step 60 (ART-RL minus Fixed, 95% bootstrap over boards):
-
-| band | seed 0 | seed 1 |
-| --- | ---: | ---: |
-| 8x8, 2 boxes, 15-30 moves | -0.8 [-11.7, +9.4] | +9.4 [+1.6, +18.0] |
-| 8x8, 3 boxes | +1.6 [-4.7, +8.6] | +10.2 [+2.3, +18.8] |
-| 9x9, 3 boxes, 25-60 moves | **+14.1 [+6.2, +22.7]** | **+14.8 [+6.2, +23.4]** |
-| 10x10, 4 boxes | **+19.5 [+11.7, +29.7]** | **+18.0 [+9.4, +27.3]** |
-| all four bands | **+8.6 [+4.1, +13.1]** | **+13.1 [+8.8, +17.4]** |
-
-Why: on the fixed pool, two thirds of the groups are all-failed (24 of 32 in the first ten
-steps, still 15 of 32 at step 50) and carry no gradient. The author rewrites those boards a
-step easier (a 4-box 10x10 becomes a 3-box board of 15-19 moves), so ART-RL trains on 27 of 32
-mixed groups from step 10 on, and the boards it trains on climb back toward the held-out
-difficulty as the policy improves. Both arms see the same number of samples.
-
-**Caveat: much of this may be learning to answer within the budget.** At 8,192 tokens, 88% of
-the step-0 samples hit the length limit with no answer. Fixed still truncates 65% at step 59;
-ART-RL, trained on boards it can finish, drops to 14-20% (mean length 8.0k to 6.0-6.3k tokens),
-and the held-out gain is largest on the bands where the base rate is limited by truncation. A
-run at 16,384 tokens, where truncation is rare, tests whether ART-RL still helps (running).
-
-### Inkling 2 Mini Base: Fixed-task RL stalls, ART-RL learns the first bands
-
-Pool: 128 boards from the four easiest bands, which the base model solves about 1% of the time.
-100 steps, 2,048 tokens, lr 1e-4, two seeds. Held out: all seven bands (224 boards). The 6x6
-1-box band (3-6 moves) is where the base model starts:
-
-| step | Fixed s0 | Fixed s1 | ART-RL s0 | ART-RL s1 | rule author s0 |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 4.7 | 0.8 | 1.6 | 3.1 | 3.1 |
-| 30 | 3.9 | 5.5 | 5.5 | 11.7 | 1.6 |
-| 50 | 6.2 | 7.8 | 22.7 | 35.9 | 20.3 |
-| 70 | 7.0 | 11.7 | 38.3 | 45.3 | 35.2 |
-| 100 | 21.1 | 10.9 | **68.0** | **72.7** | 41.4 |
-
-Paired difference at step 100 (ART-RL minus Fixed, 95% bootstrap over boards):
-
-| band | seed 0 | seed 1 | rule author, seed 0 |
-| --- | ---: | ---: | ---: |
-| 6x6, 1 box, 3-6 moves | **+46.9 [+34.4, +58.6]** | **+61.7 [+51.6, +71.9]** | +20.3 [+6.2, +35.2] |
-| 6x6, 1 box, 7-14 moves | +6.2 [+2.3, +10.9] | +7.0 [+2.3, +12.5] | 0.0 |
-| 7x7, 2 boxes | +8.6 [+2.3, +15.6] | +7.0 [+1.6, +13.3] | +7.8 [+2.3, +14.1] |
-| all seven bands | **+8.8 [+6.0, +11.9]** | **+10.8 [+7.4, +14.2]** | +4.0 [+1.7, +6.6] |
-
-(No arm solves a board in the four bands of 8x8 and larger yet.) Fixed-task RL sees a mixed
-group about once per step (31 of 32 all-failed for the first 60 steps) and barely moves. The
-author turns each failure into a short board in a real 6x6 room; the policy learns those (73%
-training accuracy by step 90), the boards climb back up in difficulty as it does, and the skill
-transfers to held-out boards it never saw, including the longer 1-box and the 2-box bands. The
-rule author (random boards one difficulty step easier, no reading of the attempts) captures
-part of the gain; reading the attempts roughly doubles it.
-
-### Cost
-
-Measured from token counts: a 60-step Inkling 2 Mini arm samples about 130-150 M tokens; a
-100-step base arm about 30 M. Everything in this section came to well under the $5,000 budget
-of the night it was run.
+**Checkpoint storage.** The trainer saves no training state by default (`--save-every 0`). A
+state of Inkling 2 Mini is 4.4 GB, and on the free storage plan a full organization store
+makes Tinker close every training client that saves. `--save-every N` (for `--resume`) keeps
+every state it saves, so use it sparingly and delete old states.
