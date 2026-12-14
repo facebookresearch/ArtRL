@@ -97,6 +97,9 @@ class Sampler:
         self.sem = asyncio.Semaphore(concurrency)
         self.context = context
         self.client = None
+        self.refresh = (
+            None  # async () -> a fresh sampling client of the current weights
+        )
         self.tokens = {"prefill": 0, "sample": 0}
 
     async def sample(
@@ -128,9 +131,18 @@ class Sampler:
                         )
                     )
                     break
-                except Exception:  # transient service errors: back off and retry
+                except Exception as e:  # transient service errors: back off and retry
                     if attempt == 5:
                         raise
+                    if (
+                        "poisoned" in str(e)
+                        and self.refresh is not None
+                        and client is self.client
+                    ):
+                        # An idle sampling client is closed by the service: make a new one
+                        # from the same weights.
+                        self.client = await self.refresh()
+                        client = self.client
                     await asyncio.sleep(5 * 2**attempt)
         out = []
         for seq in resp.sequences:

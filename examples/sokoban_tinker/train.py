@@ -204,6 +204,11 @@ async def train(args) -> None:
         )
         first = 0
     sampler.client = await wait(training.save_weights_and_get_sampling_client())
+
+    async def refresh():
+        return await wait(training.save_weights_and_get_sampling_client())
+
+    sampler.refresh = refresh
     adam = tinker.AdamParams(learning_rate=args.lr, beta1=0.9, beta2=0.95, eps=1e-8)
     (root / "launch.json").write_text(
         json.dumps({**vars(args), "model": model}, indent=1)
@@ -316,6 +321,8 @@ async def train(args) -> None:
             f"failed={rec['all_failed']} rewrites={rec['rewrites_trained']} toks={rec['mean_tokens']} secs={rec['secs']}",
             flush=True,
         )
+        # Off by default: a training state is several GB of Tinker checkpoint storage, and
+        # the free storage plan closes every training client of the organization when full.
         if args.save_every and (step + 1) % args.save_every == 0:
             saved = await wait(training.save_state(f"{root.name}-s{step}"))
             (root / "state.json").write_text(
@@ -346,7 +353,7 @@ def main() -> None:
     ap.add_argument("--eval-temperature", type=float, default=1.0)
     ap.add_argument("--adv-scale", choices=["token", "seq"], default="token")
     ap.add_argument("--signal-attempts", type=int, default=8)
-    ap.add_argument("--save-every", type=int, default=5)
+    ap.add_argument("--save-every", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", action="store_true")
     args = ap.parse_args()
