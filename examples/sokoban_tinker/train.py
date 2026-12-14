@@ -118,15 +118,34 @@ async def evaluate(
 ) -> dict:
     got = await sample_groups(sampler, rows, k, max_tokens, temperature)
     by_band: dict[str, list[float]] = {}
+    cut: dict[str, list[int]] = {}
+    done: dict[str, list[float]] = {}
+    toks: dict[str, list[int]] = {}
     per = {}
     for row, _, atts, rewards in got:
-        by_band.setdefault(row["band"], []).extend(rewards)
+        b = row["band"]
+        by_band.setdefault(b, []).extend(rewards)
         per[row["id"]] = int(sum(rewards))
+        for a, r in zip(atts, rewards):
+            truncated = a.stop_reason == "length"
+            cut.setdefault(b, []).append(int(truncated))
+            toks.setdefault(b, []).append(len(a.tokens))
+            if not truncated:
+                done.setdefault(b, []).append(r)
     return {
         "acc": {b: round(statistics.mean(v), 4) for b, v in by_band.items()},
         "acc_all": round(statistics.mean(x for v in by_band.values() for x in v), 4),
+        # truncated: share of samples that hit the token limit; acc_finished: solve
+        # rate among the samples that did not; tokens: mean sampled tokens.
+        "truncated": {b: round(statistics.mean(v), 4) for b, v in cut.items()},
+        "acc_finished": {
+            b: round(statistics.mean(done[b]), 4) if done.get(b) else None
+            for b in by_band
+        },
+        "tokens": {b: round(statistics.mean(v)) for b, v in toks.items()},
         "per_board": per,
         "k": k,
+        "max_tokens": max_tokens,
     }
 
 
@@ -229,11 +248,43 @@ async def train(args) -> None:
         append_jsonl(root / "evals.jsonl", rec)
         done_evals.add(step)
         print(
-            f"[eval] step={step} all={rec['acc_all']} {rec['acc']} secs={rec['secs']}",
+            f"[eval] step={step} all={rec['acc_all']} {rec['acc']} "
+            f"truncated={rec['truncated']} secs={rec['secs']}",
+            flush=True,
+        )
+
+    wide = read_jsonl(Path(args.wide_eval_set)) if args.wide_eval_set else []
+    done_wide = {e["step"] for e in read_jsonl(root / "evals_wide.jsonl")}
+
+    async def do_wide_eval(step: int) -> None:
+        """At the first and last step, evaluate on a second set at a larger token limit:
+        how much of a gain survives when the answer no longer has to fit the training
+        limit."""
+        if not wide or step in done_wide:
+            return
+        t0 = time.monotonic()
+        rec = {
+            "step": step,
+            **await evaluate(
+                sampler,
+                wide,
+                args.eval_k,
+                args.wide_eval_max_tokens,
+                args.eval_temperature,
+            ),
+        }
+        rec["secs"] = round(time.monotonic() - t0, 1)
+        append_jsonl(root / "evals_wide.jsonl", rec)
+        done_wide.add(step)
+        print(
+            f"[eval-wide] step={step} all={rec['acc_all']} {rec['acc']} "
+            f"truncated={rec['truncated']} secs={rec['secs']}",
             flush=True,
         )
 
     for step in range(first, args.steps):
+        if step == 0:
+            await do_wide_eval(0)
         if args.eval_every and step % args.eval_every == 0:
             await do_eval(step)
         t0 = time.monotonic()
@@ -329,6 +380,12 @@ async def train(args) -> None:
                 json.dumps({"step": step, "path": saved.path, "mix": mix.state()})
             )
     await do_eval(args.steps)
+    await do_wide_eval(args.steps)
+    try:
+        saved = await wait(training.save_weights_for_sampler(f"{root.name}-final"))
+        (root / "final_weights.json").write_text(json.dumps({"path": saved.path}))
+    except Exception as e:  # noqa: BLE001 - the run's results do not depend on it
+        print(f"[train] could not save final sampler weights: {e!r}", flush=True)
     (root / "trainer_done").write_text(time.strftime("%Y-%m-%dT%H:%M:%S"))
     print(f"[train] done tokens={sampler.tokens}", flush=True)
 
@@ -351,6 +408,12 @@ def main() -> None:
     ap.add_argument("--eval-every", type=int, default=10)
     ap.add_argument("--eval-k", type=int, default=4)
     ap.add_argument("--eval-temperature", type=float, default=1.0)
+    ap.add_argument(
+        "--wide-eval-set",
+        default=None,
+        help="boards evaluated at the first and last step at --wide-eval-max-tokens",
+    )
+    ap.add_argument("--wide-eval-max-tokens", type=int, default=32768)
     ap.add_argument("--adv-scale", choices=["token", "seq"], default="token")
     ap.add_argument("--signal-attempts", type=int, default=8)
     ap.add_argument("--save-every", type=int, default=0)
