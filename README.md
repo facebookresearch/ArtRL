@@ -83,7 +83,7 @@ git clone https://github.com/facebookresearch/ArtRL.git && cd ArtRL
 uv pip install -e ".[evolve]"
 ```
 
-Optional extras: `".[dev]"` (local tests &amp; lint), `".[math]"` ($0 free-tier Tinker math example), `".[tinker]"` (cloud LoRA RL on Tinker). For the full Linux/CUDA 13.0 TorchTitan GPU stack, run `uv sync --project tmax/runbook`.
+Optional extras: `".[dev]"` (local tests &amp; lint), `".[math]"` ($0 free-tier Tinker examples: Sokoban, math), `".[tinker]"` (cloud LoRA RL on Tinker). For the full Linux/CUDA 13.0 TorchTitan GPU stack, run `uv sync --project tmax/runbook`.
 
 ## Quick Start
 
@@ -115,25 +115,32 @@ Verify your local install offline (~2s, no GPU or API keys):
 uv pip install -e ".[dev]" && art-rl info && art-rl test smoke
 ```
 
-### 2. Try ART-RL for $0 on Tinker's free tier
+### 2. Try ART-RL for $0 on Tinker's free tier: Sokoban
 
-Run a full ART-RL loop (LoRA trainer + asynchronous task author) on math problems with only a `TINKER_API_KEY` and **$0 spend** via Tinker's free tier (`thinkingmachines/Inkling-2-Mini:peft:65536:free`).
+ART-RL works with a plain [Tinker](https://thinkingmachines.ai/tinker/) LoRA RL loop. With only a
+`TINKER_API_KEY` (and a logged-in Codex CLI as the task author), train Inkling 2 Mini on Sokoban
+for **$0** on Tinker's free tier (`thinkingmachines/Inkling-2-Mini:peft:65536:free`), with
+Fixed-task RL and ART-RL side by side on the same boards. ART-RL **doubles the solve rate on the
+hardest held-out boards** (10x10, 4 boxes: 20.7% → **39.5%**), and takes Inkling 2 Mini Base from
+2% to **73%** on its first band where Fixed-task RL reaches 16%:
 
-First, install the math extra and run a short 6-step smoke test (16 problems, ~25 min) to verify live training and task rewriting end to end:
+<p align="center">
+  <img src="assets/sokoban_results.png" alt="Sokoban held-out solve rate over training steps, Fixed-task RL vs ART-RL, for Inkling 2 Mini and Inkling 2 Mini Base" width="100%">
+</p>
 
 ```bash
 uv pip install -e ".[math]"
 export TINKER_API_KEY=...
-bash examples/math_tinker_free/run.sh --smoke
+bash examples/sokoban_tinker/run.sh --smoke   # 4 steps of both arms: checks the loop end to end
+bash examples/sokoban_tinker/run.sh           # the full Inkling 2 Mini comparison (60 steps)
+python -m examples.sokoban_tinker.report exp/sokoban-mini/fixed exp/sokoban-mini/artrl --paired
 ```
 
-Once the smoke run works, launch a full 50-step ART-RL run on 128 DeepMath-103K problems in one line (pass `--detach` to run in the background, or adjust `--steps` to scale up):
-
-```bash
-bash examples/math_tinker_free/run.sh --steps 50
-```
-
-Print accuracy, mixed-group counts, and rewrite stats anytime with `python -m examples.math_tinker_free.report exp/math-artrl`. For offline `--dry-run` checks, the Fixed-task RL comparison (`run_comparison.sh`), and full results, see [`examples/math_tinker_free/README.md`](examples/math_tinker_free/README.md). For terminal-agent Tinker LoRA RL and Hugging Face export, see [`backbone/tinker/README.md`](backbone/tinker/README.md).
+To play with a base model, `run.sh --base` runs the same comparison on Inkling 2 Mini Base
+(billed: the base model has no free tier). Setup, per-seed results and paired tests are in the
+[Sokoban README](examples/sokoban_tinker/README.md). A free-tier example on math problems is in
+[`examples/math_tinker_free/`](examples/math_tinker_free/README.md), and terminal-agent Tinker
+LoRA RL with Hugging Face export in [`backbone/tinker/README.md`](backbone/tinker/README.md).
 
 ### 3. See ART-RL work in 20 minutes: the Countdown demo
 
@@ -206,6 +213,7 @@ Paper: [ART-RL: Adaptively Rewriting Tasks Online for Agentic RL](https://yichua
 | Path | Description |
 | --- | --- |
 | `art_rl/` | Python SDK (`ArtRL` in `sdk.py`) and `art-rl` CLI (`cli.py`) |
+| [`examples/sokoban_tinker/`](examples/sokoban_tinker/README.md) | $0 free-tier Tinker Sokoban example: Fixed-task RL vs ART-RL in one line (`run.sh`; `--base` for the base model) |
 | [`examples/math_tinker_free/`](examples/math_tinker_free/README.md) | $0 free-tier Tinker math ART-RL example (`run.sh` and `run_comparison.sh`) |
 | [`evolve/`](evolve/README.md) | Asynchronous task-rewriting loop (`run_loop.py`), verification/audit checks, and task-package utilities |
 | [`tmax/`](tmax/README.md) | Task environment, grading, on-disk contract (`LAYOUT.md`), dataset builders, and GPU launchers (`tmax/runbook/`) |

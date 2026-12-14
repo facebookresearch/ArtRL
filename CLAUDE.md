@@ -14,6 +14,7 @@ every doc; this file is the map and the rules.
 | `harness/` | `sandbox/` (one container per task), `agents/` (the agent loops), `adapters/` (model wire proxies), and `generation.py` (the shared generation contract; imports nothing else here at run time, with lazy `harness/__init__.py`) |
 | `backbone/torchtitan/` | the RL engine (`rl/`), the trainer-side tmax glue (`tmax/`: `config_registry.py` with the recipes, `rollouter.py`, `data.py`, `env.py`, `rubric.py`), and the self-contained vendored TorchTitan core (`core/`). Not to be confused with the top-level `tmax/` |
 | `backbone/tinker/` | CPU/macOS-compatible Tinker cloud LoRA trainer (`recipe.py`, `train.py`, `smoke_alphabet_sort.py`, `check_env.py`, `billing.py`, `export_hf.py`; no `vllm`/`monarch`/`torchstore` needed) |
+| `examples/sokoban_tinker/` | ART-RL vs Fixed-task RL on Sokoban on Tinker (free tier for Inkling 2 Mini): `run.sh` (one-line entry), `train.py`, `author.py` (Codex/Claude/rule author), `boards.py`, `report.py`; run from the root (`.[math]` extra); tests beside it |
 | `examples/math_tinker_free/` | ART-RL on math on Tinker's free tier: its own trainer and task-author loop over `tmax.layout`, reusing `backbone/tinker`'s loss and spend meter; run as `python -m examples.math_tinker_free.<tool>` from the root (`.[math]` extra); tests beside it |
 | `tests/rl/` | the engine, CLI/packaging, Tinker CPU-import, and harness tests; `evolve/tests/`, `tmax/test_*.py` are beside their code |
 
@@ -40,7 +41,7 @@ automatically — **zero manual `PYTHONPATH` needed**:
 uv pip install -e ".[dev]"                                # core + CPU tests + `art-rl` CLI
 uv pip install -e ".[tinker]"                             # optional: CPU/macOS Tinker cloud LoRA RL
 uv pip install -e ".[evolve]"                             # optional: standalone evolve loop deps
-uv pip install -e ".[math]"                               # optional: examples/math_tinker_free (Tinker free tier)
+uv pip install -e ".[math]"                               # optional: examples/sokoban_tinker, examples/math_tinker_free (Tinker free tier)
 ```
 
 The full Linux `x86_64` / CUDA 13.0 GPU TorchTitan environment (`vllm`, `monarch`, `torchstore`)
