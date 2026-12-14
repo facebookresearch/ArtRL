@@ -204,3 +204,9 @@ default:
   rather than scored 0 (OOM kills still score 0);
 - expanded self-destruct rules prevent agent commands from killing the sandbox;
 - grading guards the Daytona working directory.
+
+## Getting help
+
+We really care whether you can replay and reproduce our work. If you cannot, or run into
+any difficulty along the way, please contact [Yichuan Wang](https://yichuan-w.github.io/)
+and [Zhifei Li](https://zhifei.li/), or [open an issue](https://github.com/facebookresearch/ArtRL/issues).
