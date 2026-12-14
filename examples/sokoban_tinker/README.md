@@ -5,8 +5,7 @@ whole loop runs from a laptop with a `TINKER_API_KEY` (and, for the ART-RL arm, 
 Codex or Claude Code CLI as the task author). The policy is Inkling 2 Mini Base or Inkling 2
 Mini.
 
-> **Status:** base-model and thinking-off runs final (two seeds each); the second seed of
-> Inkling 2 Mini with thinking is filled in when it finishes.
+> **Status:** all runs final (two seeds per setting; the rule-author ablation has one).
 
 ## The task
 
@@ -98,7 +97,7 @@ never in a training pool and that the author may not reproduce.
 
 Pool: 129 boards, 43 each of the three hardest bands (8x8 3 boxes, 9x9 3 boxes long, 10x10 4
 boxes). Held out: the four hardest bands, 32 boards each. 60 steps, 32 groups x 8 samples,
-8,192 tokens, lr 2e-5, LoRA rank 32, default thinking effort. Seed 0:
+8,192 tokens, lr 2e-5, LoRA rank 32, default thinking effort. Seed 0 (seed 1 below):
 
 | step | Fixed | ART-RL | 9x9 Fixed | 9x9 ART-RL | 10x10 Fixed | 10x10 ART-RL |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -108,9 +107,17 @@ boxes). Held out: the four hardest bands, 32 boards each. 60 steps, 32 groups x 
 | 50 | 37.5 | 45.9 | 0.0 | 10.2 | 13.3 | 24.2 |
 | 60 | **45.1** | **53.7** | 9.4 | **23.4** | 20.3 | **39.8** |
 
-Paired difference at step 60 (ART-RL minus Fixed, 95% bootstrap over boards): all four bands
-**+8.6 pp [+4.1, +13.1]**; 9x9 **+14.1 pp [+6.2, +22.7]**; 10x10 **+19.5 pp [+11.7, +29.7]**;
-the two 8x8 bands, which both arms learn, -0.8 and +1.6 (not different).
+Seed 1 ends at **42.2 (Fixed) vs 55.3 (ART-RL)**; 9x9 7.8 vs 22.7, 10x10 21.1 vs 39.1.
+
+Paired difference at step 60 (ART-RL minus Fixed, 95% bootstrap over boards):
+
+| band | seed 0 | seed 1 |
+| --- | ---: | ---: |
+| 8x8, 2 boxes, 15-30 moves | -0.8 [-11.7, +9.4] | +9.4 [+1.6, +18.0] |
+| 8x8, 3 boxes | +1.6 [-4.7, +8.6] | +10.2 [+2.3, +18.8] |
+| 9x9, 3 boxes, 25-60 moves | **+14.1 [+6.2, +22.7]** | **+14.8 [+6.2, +23.4]** |
+| 10x10, 4 boxes | **+19.5 [+11.7, +29.7]** | **+18.0 [+9.4, +27.3]** |
+| all four bands | **+8.6 [+4.1, +13.1]** | **+13.1 [+8.8, +17.4]** |
 
 Why: on the fixed pool, two thirds of the groups are all-failed (24 of 32 in the first ten
 steps, still 15 of 32 at step 50) and carry no gradient. The author rewrites those boards a
