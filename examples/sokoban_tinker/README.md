@@ -123,15 +123,13 @@ Why: on the fixed pool, two thirds of the groups are all-failed (24 of 32 in the
 steps, still 15 of 32 at step 50) and carry no gradient. The author rewrites those boards a
 step easier (a 4-box 10x10 becomes a 3-box board of 15-19 moves), so ART-RL trains on 27 of 32
 mixed groups from step 10 on, and the boards it trains on climb back toward the held-out
-difficulty as the policy improves. Both arms see the same number of samples and tokens.
+difficulty as the policy improves. Both arms see the same number of samples.
 
-### Inkling 2 Mini with thinking off: no difference
-
-With thinking effort 0 and 4,096 tokens, on a pool of 8x8 2- and 3-box boards (which the policy
-already solves about half the time), both arms rise from about 19% to about 60% in 60 steps.
-Paired difference at step 60: -3.1 pp [-6.4, +0.2] (seed 0) and +3.0 pp [-0.9, +6.9] (seed 1).
-The fixed pool already gives most groups a signal here (22-24 of 32 mixed by the end), so
-there is little for the author to fix.
+**Caveat: much of this may be learning to answer within the budget.** At 8,192 tokens, 88% of
+the step-0 samples hit the length limit with no answer. Fixed still truncates 65% at step 59;
+ART-RL, trained on boards it can finish, drops to 14-20% (mean length 8.0k to 6.0-6.3k tokens),
+and the held-out gain is largest on the bands where the base rate is limited by truncation. A
+run at 16,384 tokens, where truncation is rare, tests whether ART-RL still helps (running).
 
 ### Inkling 2 Mini Base: Fixed-task RL stalls, ART-RL learns the first bands
 
