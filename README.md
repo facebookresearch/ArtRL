@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://artrl.ai/"><img src="https://img.shields.io/badge/homepage-artrl.ai-8b5cf6" alt="Homepage"></a>
   <a href="https://github.com/facebookresearch/ArtRL/actions/workflows/unit_test_cpu.yaml"><img src="https://github.com/facebookresearch/ArtRL/actions/workflows/unit_test_cpu.yaml/badge.svg" alt="CPU Tests"></a>
   <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-hub-0ea5e9" alt="Docs"></a>
   <a href="#install"><img src="https://img.shields.io/badge/python-3.12%2B-3776ab" alt="Python 3.12+"></a>
@@ -14,6 +15,7 @@
 </p>
 
 <p align="center">
+  <a href="https://artrl.ai/">Homepage</a> &middot;
   <a href="#results">Results</a> &middot;
   <a href="#how-it-works">How It Works</a> &middot;
   <a href="#install">Install</a> &middot;
