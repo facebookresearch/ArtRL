@@ -5,7 +5,8 @@ whole loop runs from a laptop with a `TINKER_API_KEY` (and, for the ART-RL arm, 
 Codex or Claude Code CLI as the task author). The policy is Inkling 2 Mini Base or Inkling 2
 Mini.
 
-> **Status: work in progress.** The results section is filled in as the runs finish.
+> **Status: first results in; more seeds running.** One seed of Inkling 2 Mini is final; the
+> second seed and the base-model runs are filled in as they finish.
 
 ## The task
 
@@ -34,9 +35,12 @@ optimal move count, which defines the difficulty bands (room size, boxes, optima
   earlier revisions with their solve counts, and the recent solve rate by difficulty, as the
   Countdown `trace` author does. `--author rule` replaces it with a random board one
   difficulty step up or down, an ablation without the author's reading.
-- **Verification** is exact: a rewrite must parse, be at most 10 x 10 with at most 4 boxes,
-  be solvable, differ from every held-out board, and move in the asked direction of
-  `(boxes, optimal moves)`.
+- **Verification** is exact: a rewrite must parse, be 6 x 6 to 10 x 10 with at most 4 boxes,
+  need at least 2 moves, be solvable, not be solvable by repeating one move, differ from every
+  held-out board, and move in the asked direction of `(boxes, optimal moves)`. The size floor
+  and the repeated-move check came from the first base-model runs: asked for easier boards,
+  the author shrank them to one-row corridors that `RRRR` solves, the policy learned to spam
+  one direction (43% on its training boards) and gained nothing on held-out rooms.
 - **Fixed-task RL** is the same trainer with no author.
 
 ## Commands
@@ -87,4 +91,60 @@ ART-RL's gain (a seed pool the model solves about 1% of the time).
 
 ## Results
 
-(pending)
+Held-out solve rate is the mean over 4 samples per board at temperature 1, on boards that are
+never in a training pool and that the author may not reproduce.
+
+### Inkling 2 Mini: ART-RL learns the hardest boards twice as fast
+
+Pool: 129 boards, 43 each of the three hardest bands (8x8 3 boxes, 9x9 3 boxes long, 10x10 4
+boxes). Held out: the four hardest bands, 32 boards each. 60 steps, 32 groups x 8 samples,
+8,192 tokens, lr 2e-5, LoRA rank 32, default thinking effort. Seed 0:
+
+| step | Fixed | ART-RL | 9x9 Fixed | 9x9 ART-RL | 10x10 Fixed | 10x10 ART-RL |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 22.1 | 24.2 | 0.0 | 0.0 | 2.3 | 0.8 |
+| 20 | 24.6 | 24.8 | 0.8 | 0.8 | 3.1 | 0.8 |
+| 40 | 33.2 | 39.3 | 0.0 | 2.3 | 9.4 | 18.8 |
+| 50 | 37.5 | 45.9 | 0.0 | 10.2 | 13.3 | 24.2 |
+| 60 | **45.1** | **53.7** | 9.4 | **23.4** | 20.3 | **39.8** |
+
+Paired difference at step 60 (ART-RL minus Fixed, 95% bootstrap over boards): all four bands
+**+8.6 pp [+4.1, +13.1]**; 9x9 **+14.1 pp [+6.2, +22.7]**; 10x10 **+19.5 pp [+11.7, +29.7]**;
+the two 8x8 bands, which both arms learn, -0.8 and +1.6 (not different).
+
+Why: on the fixed pool, two thirds of the groups are all-failed (24 of 32 in the first ten
+steps, still 15 of 32 at step 50) and carry no gradient. The author rewrites those boards a
+step easier (a 4-box 10x10 becomes a 3-box board of 15-19 moves), so ART-RL trains on 27 of 32
+mixed groups from step 10 on, and the boards it trains on climb back toward the held-out
+difficulty as the policy improves. Both arms see the same number of samples and tokens.
+
+### Inkling 2 Mini with thinking off: no difference
+
+With thinking effort 0 and 4,096 tokens, on a pool of 8x8 2- and 3-box boards (which the policy
+already solves about half the time), both arms rise from about 19% to about 55% at step 40 and
+Fixed is if anything slightly ahead (56.4 / 57.5 vs 53.4 / 52.3 over two seeds). The fixed pool
+already gives most groups a signal here, so there is little for the author to fix.
+
+### Inkling 2 Mini Base: from nothing to a first band
+
+Pool: 128 boards from the four easiest bands, which the base model solves about 1% of the time.
+2,048 tokens, lr 1e-4, two seeds. Held out: all seven bands (224 boards), so the overall rate
+is dominated by bands no arm solves yet; the 6x6 1-box band (3-6 moves) is where it moves:
+
+| step | Fixed s0 | Fixed s1 | ART-RL s0 | ART-RL s1 | rule author s0 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 4.7 | 0.8 | 1.6 | 3.1 | 3.1 |
+| 30 | 3.9 | 5.5 | 5.5 | 11.7 | 1.6 |
+| 50 | 6.3 | 7.8 | 22.7 | 35.9 | 20.3 |
+| 70 | 7.0 | 11.7 | 38.3 | 45.3 | 35.2 |
+
+Fixed-task RL sees a mixed group about once per step (31 of 32 all-failed) and stays flat.
+The author turns the failures into 2-move boards in a real 6x6 room; the policy learns those
+and the skill transfers to the held-out 3-6 move boards. The rule author (random boards one
+difficulty step easier, no reading of the attempts) helps too and so far trails the Codex author.
+
+### Cost
+
+Measured from token counts: a 60-step Inkling 2 Mini arm samples about 130-150 M tokens; a
+100-step base arm about 30 M. Everything in this section came to well under the $5,000 budget
+of the night it was run.
