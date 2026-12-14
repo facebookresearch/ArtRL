@@ -9,6 +9,7 @@
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -233,7 +234,14 @@ def detached(starter, tmp_path):
         f.write(
             f"TEST_TRACE={tmp_path / 'trace'}\nTEST_STATE={state}\nTEST_DETACHED=1\n"
         )
-    loop = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    # A stand-in loop that SIGTERM stops. An earlier test in the same process can
+    # leave SIGTERM blocked (train.py's signal forensics), and a blocked mask is
+    # inherited across exec.
+    loop = subprocess.Popen(
+        ["/bin/sleep", "60"],
+        start_new_session=True,
+        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}),
+    )
     started = []
 
     def go(**overrides):
@@ -289,7 +297,7 @@ def test_without_user_systemd_a_failed_trainer_stops_the_new_loop(detached):
     (state / "fail-train").touch()
     # Wait long enough for the stub's exit to be seen even on a loaded host.
     result, _ = go(TRL_START_CHECK_S="10")
-    assert result.returncode == 1
+    assert result.returncode == 1, result.stdout + result.stderr
     assert loop.wait(timeout=10) is not None
 
 
