@@ -117,30 +117,25 @@ uv pip install -e ".[dev]" && art-rl info && art-rl test smoke
 
 ### 2. Try ART-RL for $0 on Tinker's free tier: Sokoban
 
-ART-RL works with a plain [Tinker](https://thinkingmachines.ai/tinker/) LoRA RL loop. With only a
-`TINKER_API_KEY` (and a logged-in Codex CLI as the task author), train Inkling 2 Mini on Sokoban
-for **$0** on Tinker's free tier (`thinkingmachines/Inkling-2-Mini:peft:65536:free`), with
-Fixed-task RL and ART-RL side by side on the same boards. ART-RL **doubles the solve rate on the
-hardest held-out boards** (10x10, 4 boxes: 20.7% → **39.5%**), and takes Inkling 2 Mini Base from
-2% to **73%** on its first band where Fixed-task RL reaches 16%:
+Train Inkling 2 Mini on Sokoban for **$0** on Tinker's free tier, with only a `TINKER_API_KEY`
+and a logged-in Codex CLI. On the same boards, ART-RL **doubles the solve rate on the hardest
+held-out boards** over Fixed-task RL (10x10, 4 boxes: 20.7% → **39.5%**).
 
 <p align="center">
-  <img src="assets/sokoban_results.png" alt="Sokoban held-out solve rate over training steps, Fixed-task RL vs ART-RL, for Inkling 2 Mini and Inkling 2 Mini Base" width="100%">
+  <img src="assets/sokoban_results.png" alt="Sokoban held-out solve rate over training steps, Fixed-task RL vs ART-RL" width="100%">
 </p>
 
 ```bash
 uv pip install -e ".[math]"
 export TINKER_API_KEY=...
-bash examples/sokoban_tinker/run.sh --smoke   # 4 steps of both arms: checks the loop end to end
-bash examples/sokoban_tinker/run.sh           # the full Inkling 2 Mini comparison (60 steps)
-python -m examples.sokoban_tinker.report exp/sokoban-mini/fixed exp/sokoban-mini/artrl --paired
+bash examples/sokoban_tinker/run.sh --smoke   # 4 steps: checks that everything runs
+bash examples/sokoban_tinker/run.sh           # the full comparison (60 steps)
 ```
 
 To play with a base model, `run.sh --base` runs the same comparison on Inkling 2 Mini Base
-(billed: the base model has no free tier). Setup, per-seed results and paired tests are in the
-[Sokoban README](examples/sokoban_tinker/README.md). A free-tier example on math problems is in
-[`examples/math_tinker_free/`](examples/math_tinker_free/README.md), and terminal-agent Tinker
-LoRA RL with Hugging Face export in [`backbone/tinker/README.md`](backbone/tinker/README.md).
+(billed). Results and details are in the [Sokoban README](examples/sokoban_tinker/README.md).
+More Tinker examples: [math on the free tier](examples/math_tinker_free/README.md) and
+[terminal agents](backbone/tinker/README.md).
 
 ### 3. See ART-RL work in 20 minutes: the Countdown demo
 
