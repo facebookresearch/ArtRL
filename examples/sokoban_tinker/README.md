@@ -5,8 +5,8 @@ whole loop runs from a laptop with a `TINKER_API_KEY` (and, for the ART-RL arm, 
 Codex or Claude Code CLI as the task author). The policy is Inkling 2 Mini Base or Inkling 2
 Mini.
 
-> **Status: first results in; more seeds running.** One seed of Inkling 2 Mini is final; the
-> second seed and the base-model runs are filled in as they finish.
+> **Status:** base-model and thinking-off runs final (two seeds each); the second seed of
+> Inkling 2 Mini with thinking is filled in when it finishes.
 
 ## The task
 
@@ -121,27 +121,41 @@ difficulty as the policy improves. Both arms see the same number of samples and 
 ### Inkling 2 Mini with thinking off: no difference
 
 With thinking effort 0 and 4,096 tokens, on a pool of 8x8 2- and 3-box boards (which the policy
-already solves about half the time), both arms rise from about 19% to about 55% at step 40 and
-Fixed is if anything slightly ahead (56.4 / 57.5 vs 53.4 / 52.3 over two seeds). The fixed pool
-already gives most groups a signal here, so there is little for the author to fix.
+already solves about half the time), both arms rise from about 19% to about 60% in 60 steps.
+Paired difference at step 60: -3.1 pp [-6.4, +0.2] (seed 0) and +3.0 pp [-0.9, +6.9] (seed 1).
+The fixed pool already gives most groups a signal here (22-24 of 32 mixed by the end), so
+there is little for the author to fix.
 
-### Inkling 2 Mini Base: from nothing to a first band
+### Inkling 2 Mini Base: Fixed-task RL stalls, ART-RL learns the first bands
 
 Pool: 128 boards from the four easiest bands, which the base model solves about 1% of the time.
-2,048 tokens, lr 1e-4, two seeds. Held out: all seven bands (224 boards), so the overall rate
-is dominated by bands no arm solves yet; the 6x6 1-box band (3-6 moves) is where it moves:
+100 steps, 2,048 tokens, lr 1e-4, two seeds. Held out: all seven bands (224 boards). The 6x6
+1-box band (3-6 moves) is where the base model starts:
 
 | step | Fixed s0 | Fixed s1 | ART-RL s0 | ART-RL s1 | rule author s0 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 0 | 4.7 | 0.8 | 1.6 | 3.1 | 3.1 |
 | 30 | 3.9 | 5.5 | 5.5 | 11.7 | 1.6 |
-| 50 | 6.3 | 7.8 | 22.7 | 35.9 | 20.3 |
+| 50 | 6.2 | 7.8 | 22.7 | 35.9 | 20.3 |
 | 70 | 7.0 | 11.7 | 38.3 | 45.3 | 35.2 |
+| 100 | 21.1 | 10.9 | **68.0** | **72.7** | 41.4 |
 
-Fixed-task RL sees a mixed group about once per step (31 of 32 all-failed) and stays flat.
-The author turns the failures into 2-move boards in a real 6x6 room; the policy learns those
-and the skill transfers to the held-out 3-6 move boards. The rule author (random boards one
-difficulty step easier, no reading of the attempts) helps too and so far trails the Codex author.
+Paired difference at step 100 (ART-RL minus Fixed, 95% bootstrap over boards):
+
+| band | seed 0 | seed 1 | rule author, seed 0 |
+| --- | ---: | ---: | ---: |
+| 6x6, 1 box, 3-6 moves | **+46.9 [+34.4, +58.6]** | **+61.7 [+51.6, +71.9]** | +20.3 [+6.2, +35.2] |
+| 6x6, 1 box, 7-14 moves | +6.2 [+2.3, +10.9] | +7.0 [+2.3, +12.5] | 0.0 |
+| 7x7, 2 boxes | +8.6 [+2.3, +15.6] | +7.0 [+1.6, +13.3] | +7.8 [+2.3, +14.1] |
+| all seven bands | **+8.8 [+6.0, +11.9]** | **+10.8 [+7.4, +14.2]** | +4.0 [+1.7, +6.6] |
+
+(No arm solves a board in the four bands of 8x8 and larger yet.) Fixed-task RL sees a mixed
+group about once per step (31 of 32 all-failed for the first 60 steps) and barely moves. The
+author turns each failure into a short board in a real 6x6 room; the policy learns those (73%
+training accuracy by step 90), the boards climb back up in difficulty as it does, and the skill
+transfers to held-out boards it never saw, including the longer 1-box and the 2-box bands. The
+rule author (random boards one difficulty step easier, no reading of the attempts) captures
+part of the gain; reading the attempts roughly doubles it.
 
 ### Cost
 
