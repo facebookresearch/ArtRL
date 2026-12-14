@@ -265,3 +265,16 @@ def test_h100_keeps_the_paper_runs_per_gpu_load(dry_run, tmp_path):
     assert "SWE_EVAL_ROLLOUT_CONCURRENCY=14\n" in out
     assert "SWE_NUM_EVAL_ROLLOUT_WORKERS=14\n" in out
     assert "SWE_MAX_NUM_SEQS" not in out
+    # The KV sizing is for B300 only: other GPUs keep the paper's load whatever
+    # their memory.
+    out = dry_run(
+        "--rewriter",
+        "codex",
+        "--trainer-gpus",
+        "3",
+        GPU_NAME="NVIDIA H200",
+        GPU_MEM_MIB="275040",
+        JQ_BIN=JQ,
+    ).stdout
+    assert "SWE_ROLLOUT_CONCURRENCY=119\n" in out
+    assert "SWE_MAX_NUM_SEQS" not in out

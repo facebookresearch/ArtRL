@@ -64,8 +64,8 @@ Options:
                       claude-account when Claude Code is signed in, else codex when
                       the codex CLI is signed in; or name one of the three
   --codex-model NAME  model for --rewriter codex (default: model in its config.toml)
-  --avg-context N     average tokens a rollout holds in KV, to size concurrency
-                      on GPUs larger than the paper's H100s (default 51200)
+  --avg-context N     B300 only: average tokens a rollout holds in KV, to size
+                      concurrency from the KV cache (default 51200)
   --rollout-concurrency N, --eval-concurrency N
                       set those instead of sizing them
   --cuda-home DIR     CUDA toolkit kernels compile with (default: $CUDA_HOME, else the
@@ -293,13 +293,12 @@ if [ "$NGEN" -lt 1 ]; then
     problem "--gpus $GPUS leaves no generator after $TRAINER_GPUS trainer + 1 eval GPU"
     NGEN=1
 fi
-# Rollout concurrency. The 9B paper run's load per GPU, on H100, was 1904 rollouts
-# over 64 generators and 445 eval rollouts over 32: about 30 and 14 per GPU. A GPU
-# with more memory holds more: when a generator's KV cache holds more rollouts of
-# --avg-context tokens (rollouts average 40-50K) than the paper's 30, each generator
-# and eval GPU gets as many as its KV cache holds. On an H100 it holds about 27 at
-# 50K, so the paper's numbers stand there (1904 and 445 on its layout); on a B300
-# it holds about 126.
+# Rollout concurrency: the 9B paper run's load per GPU, on H100, scaled to the
+# generators here: 1904 rollouts over 64 generators and 445 eval rollouts over 32,
+# about 30 and 14 per GPU.
+# B300 only, a tuning for one 8-GPU B300 host rather than part of the recipe: a
+# B300's KV cache holds far more, so each generator and the eval GPU get as many
+# rollouts of --avg-context tokens (rollouts average 40-50K) as it holds, about 126.
 #   KV tokens = (GPU memory x SWE_GPU_MEM_LIMIT - weights - 5 GiB) / bytes per token
 # where 5 GiB is vLLM's non-torch memory and peak activation and a token costs
 # 2 (K, V) x kv heads x head dim x 2 bytes in each full-attention layer, less 4%
@@ -332,10 +331,15 @@ PER_GEN=$(((1904 + 63) / 64)) PER_EVAL=$(((445 + 31) / 32))
 CONC=$(((1904 * NGEN + 32) / 64))
 EVAL_CONC=$(((445 + 16) / 32))
 CONC_WHY="the 9B paper run's per-GPU load"
+IS_B300=0
+command -v nvidia-smi >/dev/null \
+    && nvidia-smi --query-gpu=name --format=csv,noheader -i "$GPUS" 2>/dev/null | grep -q B300 \
+    && IS_B300=1
+[ "$IS_B300" = 1 ] || KV_GEN=""
 if [ -n "$KV_GEN" ] && [ $((KV_GEN / AVG_CONTEXT)) -gt "$PER_GEN" ]; then
     PER_GEN=$((KV_GEN / AVG_CONTEXT))
     CONC=$((PER_GEN * NGEN))
-    CONC_WHY="KV cache: ~$KV_GEN tokens per generator / $AVG_CONTEXT"
+    CONC_WHY="B300 KV cache: ~$KV_GEN tokens per generator / $AVG_CONTEXT"
     if [ -n "$KV_EVAL" ] && [ $((KV_EVAL / AVG_CONTEXT)) -gt "$PER_EVAL" ]; then
         PER_EVAL=$((KV_EVAL / AVG_CONTEXT))
         EVAL_CONC=$((PER_EVAL < 445 ? PER_EVAL : 445))
@@ -361,8 +365,7 @@ else
     echo "  CUDA_HOME unset: launch_9b.sh uses the venv's toolkit if its nvcc matches its headers"
     echo "  (if not, build one: CUDA_HOME=\$(bash $HERE/cuda_home.sh $VENV DIR), or pass --cuda-home)"
 fi
-if [ -z "$GEN_BACKEND" ] && command -v nvidia-smi >/dev/null \
-    && nvidia-smi --query-gpu=name --format=csv,noheader -i "$GPUS" 2>/dev/null | grep -q B300; then
+if [ -z "$GEN_BACKEND" ] && [ "$IS_B300" = 1 ]; then
     GEN_BACKEND=vllm_native
 fi
 echo "  GPUs [$GPUS]: trainer FSDP $TRAINER_GPUS, $NGEN single-GPU generator(s), 1 TB2.1 eval GPU"

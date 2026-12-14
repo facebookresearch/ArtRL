@@ -119,16 +119,15 @@ are up, so they are checked before launch:
   the TB2.1 eval engine dies on its first FlashInfer build. `cuda_home.sh` builds
   a matching toolkit outside the venv, and `repro_9b.sh --cuda-home` checks it.
 
-Concurrency follows the KV cache. The paper ran about 30 rollouts per H100
-generator; a B300's KV cache holds far more. When a generator's KV cache holds more
-rollouts of `--avg-context` tokens (default 51200; rollouts average 40-50K) than
-that, `repro_9b.sh` gives each generator and the eval GPU as many as it holds, and
-raises `SWE_MAX_NUM_SEQS` to match: on a B300 about 126 each, so 504 rollouts over
-four generators. On an H100 it holds about 27, so the paper's numbers stand.
-`--rollout-concurrency` and `--eval-concurrency` set them outright. The estimate is
-printed with the layout; vLLM's own figure is the `GPU KV cache size` line in the
-run's `stdout.log`. Each rollout holds a Daytona sandbox, as does each rewrite
-(`EVOLVE_WORKERS=100`), so the account must allow that many at once.
+Tuned for this host, and only on B300: the paper ran about 30 rollouts per H100
+generator, and a B300's KV cache holds far more, so `repro_9b.sh` gives each
+generator and the eval GPU as many rollouts as its KV cache holds at
+`--avg-context` tokens each (default 51200): about 126 each, 504 rollouts over the
+four generators, with `SWE_MAX_NUM_SEQS` raised to match. This is an estimate, not
+part of the recipe; `--rollout-concurrency` and `--eval-concurrency` set the
+numbers outright, and vLLM's own figure is the `GPU KV cache size` line in the
+run's `stdout.log`. Each rollout and each rewrite holds a Daytona sandbox, so the
+account must allow about 730 at once.
 
 A 9B checkpoint is about 100 GB. One is written every 2 steps and the last two
 plus every 20th are kept, about 2.2 TB over 400 steps: size `--ckpt-root` for it.
