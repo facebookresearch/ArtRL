@@ -98,6 +98,11 @@ The paper run used 16 hosts; one 8-GPU host runs the same recipe and batch with
 generators, and GPU 7 runs the TB2.1 evaluation. Steps take longer than on the
 paper's 16 hosts.
 
+One 8-GPU B300 host is not really enough for this recipe yet: it runs, but with
+far less rollout concurrency than the paper's 64 generators, so training is slow.
+Scale up the GPUs if you can, or stay tuned for further optimization. Questions
+or problems: yichuan_wang@berkeley.edu.
+
 ```bash
 # Kernels compile at first use and need an nvcc matching its CUDA headers (below).
 CUDA_HOME=$(bash tmax/runbook/cuda_home.sh /abs/venv /abs/cuda-13.0)
