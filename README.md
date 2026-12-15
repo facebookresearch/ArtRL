@@ -1,9 +1,11 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/artrl-logo-dark.svg">
-    <img src="assets/artrl-logo.svg" alt="ArtRL" height="56" align="center">
-  </picture>: <ins>A</ins>daptively <ins>R</ins>ewriting <ins>T</ins>asks Online for Agentic <ins>RL</ins>
-</h1>
+    <img src="assets/artrl-logo.svg" alt="ArtRL" width="340">
+  </picture>
+</p>
+
+<h1 align="center">ArtRL: <ins>A</ins>daptively <ins>R</ins>ewriting <ins>T</ins>asks Online for Agentic <ins>RL</ins></h1>
 
 <p align="center">
   <a href="https://yichuan-w.github.io/">Yichuan Wang</a><sup>1,2,*</sup>,
