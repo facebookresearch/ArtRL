@@ -34,6 +34,7 @@
 
 <p align="center">
   <a href="#results">Results</a> &nbsp;&middot;&nbsp;
+  <a href="#install">Install</a> &nbsp;&middot;&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;&middot;&nbsp;
   <a href="#reproduce-our-paper">Reproduce Paper</a> &nbsp;&middot;&nbsp;
   <a href="#citation">Citation</a> &nbsp;&middot;&nbsp;
