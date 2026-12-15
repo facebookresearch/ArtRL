@@ -34,12 +34,11 @@ Held-out solve rate at the end of training (mean over seeds):
 | --- | ---: | ---: |
 | Inkling 2 Mini, all held-out boards | 43.7% | **54.5%** |
 | Inkling 2 Mini, hardest boards (10x10, 4 boxes) | 20.7% | **39.5%** |
-| Inkling 2 Mini Base, first band (6x6, 1 box) | 15.9% | **72.9%** |
+| Inkling 2 Mini Base, first band (6x6, 1 box) | 16.0% | **70.3%** |
 
 - Same model, boards, seed and samples per step in both arms; the only difference is the author.
-- Every seed wins, and each gain is significant (paired bootstrap over boards, 95% CI excludes
-  zero): Mini +8.6 and +13.1 points (2 seeds), Mini Base +8.8, +10.8 and +13.3 points over all
-  seven bands (3 seeds).
+- Two seeds per model, and both win significantly (paired bootstrap over boards, 95% CI excludes
+  zero): Mini +8.6 and +13.1 points, Mini Base +8.8 and +10.8 points over all seven bands.
 - Settings. Mini: 60 steps, 32 boards x 8 samples, 8,192 tokens, lr 2e-5, LoRA rank 32.
   Mini Base: 100 steps, 2,048 tokens, lr 1e-4. The Mini runs were measured on Tinker's paid
   endpoint of the same model; `run.sh` uses the same settings on the free tier.
