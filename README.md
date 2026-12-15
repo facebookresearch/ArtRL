@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/artrl-logo-dark.svg">
+    <img src="assets/artrl-logo.svg" alt="ArtRL" width="340">
+  </picture>
+</p>
+
 <h1 align="center">ArtRL: <ins>A</ins>daptively <ins>R</ins>ewriting <ins>T</ins>asks Online for Agentic <ins>RL</ins></h1>
 
 <p align="center">
@@ -26,27 +33,11 @@
 </p>
 
 <p align="center">
-  <a href="https://artrl.ai/"><img src="https://img.shields.io/badge/homepage-artrl.ai-8b5cf6" alt="Homepage"></a>
-  <a href="https://github.com/facebookresearch/ArtRL/actions/workflows/unit_test_cpu.yaml"><img src="https://github.com/facebookresearch/ArtRL/actions/workflows/unit_test_cpu.yaml/badge.svg" alt="CPU Tests"></a>
-  <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-hub-0ea5e9" alt="Docs"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/python-3.12%2B-3776ab" alt="Python 3.12+"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-blue" alt="License"></a>
-  <a href="https://arxiv.org/pdf/2612.21970"><img src="https://img.shields.io/badge/arXiv-2612.21970-b31b1b" alt="arXiv 2612.21970"></a>
+  <a href="https://arxiv.org/pdf/2612.21970"><b>Paper</b></a> &nbsp;&middot;&nbsp;
+  <a href="https://artrl.ai/"><b>ArtRL.ai</b></a> &nbsp;&middot;&nbsp;
+  <a href="#quick-start"><b>Quick Start</b></a> &nbsp;&middot;&nbsp;
+  <a href="#citation"><b>Citation</b></a>
 </p>
-
-<p align="center">
-  <a href="https://artrl.ai/">Homepage</a> &middot;
-  <a href="#results">Results</a> &middot;
-  <a href="#how-it-works">How It Works</a> &middot;
-  <a href="#install">Install</a> &middot;
-  <a href="#quick-start">Quick Start</a> &middot;
-  <a href="https://arxiv.org/pdf/2612.21970">Paper</a> &middot;
-  <a href="#reproduce-our-paper">Reproduce Paper</a> &middot;
-  <a href="docs/README.md">Docs</a> &middot;
-  <a href="#citation">Citation</a>
-</p>
-
-> **Update (2026-12-15):** the paper is on arXiv: [arXiv:2612.21970](https://arxiv.org/pdf/2612.21970).
 
 ---
 
