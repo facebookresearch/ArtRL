@@ -52,7 +52,9 @@ RC=$?
 set -e
 mkdir -p "$ROOT/trainer"
 echo "$RC" > "$ROOT/trainer/DONE"
-for pid in $AUTHOR_PID $SIDECAR_PID; do
-  wait "$pid" || true
-done
+if [ -n "$AUTHOR_PID" ] && ! wait "$AUTHOR_PID"; then
+  echo "Countdown author failed. See $ROOT/logs/author.log" >&2
+  if [ "$RC" -eq 0 ]; then RC=1; fi
+fi
+if [ -n "$SIDECAR_PID" ]; then wait "$SIDECAR_PID" || true; fi
 exit $RC

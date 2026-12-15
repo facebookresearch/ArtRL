@@ -34,6 +34,7 @@ from typing import Any
 from tmax import layout, rollout_record
 
 __all__ = [
+    "AuthorCLIError",
     "AuthorFn",
     "DEFAULT_PROMPT_TEMPLATE",
     "PendingSignal",
@@ -278,6 +279,10 @@ def parse_json_payload(text: str) -> Any:
     return None
 
 
+class AuthorCLIError(RuntimeError):
+    """The author could not run. Leave its signals available for retry."""
+
+
 def invoke_cli_author(
     backend: str,
     prompt: str,
@@ -303,6 +308,9 @@ def invoke_cli_author(
             "--sandbox",
             "read-only",
             "--ignore-user-config",
+            # Keep the session isolated while allowing the user's keychain login.
+            "-c",
+            'cli_auth_credentials_store="auto"',
         ]
         if backend == "codex"
         else [
@@ -330,11 +338,12 @@ def invoke_cli_author(
     session_dir.mkdir(parents=True, exist_ok=True)
     (session_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
     t0 = time.time()
-    raw = ""
-    stdout_saved = ""
-    stderr_saved = ""
-    meta: dict[str, Any] = {"seconds": round(time.time() - t0, 1)}
-    raw_rc = 1
+    excluded = {
+        "WANDB_API_KEY",
+        "TINKER_API_KEY",
+        "DAYTONA_API_KEY",
+        "TT_DAYTONA_API_KEY_FILE",
+    }
     try:
         proc = subprocess.run(
             cmd,
@@ -343,37 +352,37 @@ def invoke_cli_author(
             text=True,
             timeout=timeout,
             cwd=session_dir,
-            env={k: v for k, v in os.environ.items() if k != "WANDB_API_KEY"},
+            env={k: v for k, v in os.environ.items() if k not in excluded},
             check=False,
         )
-        stdout_saved = proc.stdout or ""
-        stderr_saved = proc.stderr or ""
-        raw_rc = proc.returncode
-        raw = stdout_saved if proc.returncode == 0 else ""
-        if proc.returncode:
-            (session_dir / "stderr.log").write_text(stderr_saved, encoding="utf-8")
-    except subprocess.TimeoutExpired:
-        raw = ""
-    (session_dir / "response.json").write_text(stdout_saved, encoding="utf-8")
-    meta["returncode"] = raw_rc
-    text = raw
-    if backend == "claude" and raw:
+    except subprocess.TimeoutExpired as exc:
+        raise AuthorCLIError(f"{backend} author timed out after {timeout}s") from exc
+    except OSError as exc:
+        raise AuthorCLIError(f"Cannot launch {backend} author: {exc}") from exc
+
+    text = proc.stdout or ""
+    (session_dir / "response.json").write_text(text, encoding="utf-8")
+    meta = {"seconds": round(time.time() - t0, 1), "returncode": proc.returncode}
+    error = ""
+    if proc.returncode:
+        error = f"exited with status {proc.returncode}"
+    elif backend == "claude" and text:
         try:
-            payload = json.loads(raw)
+            payload = json.loads(text)
         except json.JSONDecodeError:
             payload = None
         if isinstance(payload, dict):
             if payload.get("is_error"):
-                err_msg = str(
-                    payload.get("result") or payload.get("api_error") or "claude error"
-                )
-                (session_dir / "stderr.log").write_text(
-                    (stderr_saved + "\n" + err_msg).strip() + "\n", encoding="utf-8"
-                )
-                text = ""
+                error = "reported an error"
             else:
-                text = str(payload.get("result", ""))
+                text = str(payload.get("result") or "")
                 meta["cost_usd"] = payload.get("total_cost_usd")
+    if error or not text.strip():
+        (session_dir / "stderr.log").write_text(proc.stderr or "", encoding="utf-8")
+        raise AuthorCLIError(
+            f"{backend} author {error or 'returned no output'}. "
+            f"Check the CLI login and model. See {session_dir}"
+        )
     return text, meta
 
 
@@ -771,11 +780,27 @@ class RewritePipeline:
             if limit is not None and len(requests) >= limit:
                 break
 
+        if dry and isinstance(author, str):
+            return skipped + [
+                RewriteOutcome(
+                    req.signal.signal_id,
+                    req.task_id,
+                    req.rev,
+                    None,
+                    req.direction,
+                    "dry",
+                    "CLI author skipped",
+                )
+                for req in requests
+            ]
+
         def _produce(
             req: RewriteRequest,
         ) -> tuple[RewriteRequest, RewriteCandidate | None, str]:
             try:
                 raw = author_fn(req)
+            except AuthorCLIError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 return req, None, f"author error: {type(exc).__name__}: {exc}"
             if raw is None:
@@ -912,18 +937,20 @@ class RewritePipeline:
                             "mix_version": mix_version,
                         },
                     )
-                self._record_ledger(
-                    {
-                        "signal": req.signal.signal_id,
-                        "task": req.task_id,
-                        "direction": req.direction,
-                        "status": "accepted",
-                        "from_rev": req.rev,
-                        "result_rev": next_rev,
-                        "mix_version": mix_version,
-                        "reason": cand.reason,
-                    }
-                )
+                entry = {
+                    "signal": req.signal.signal_id,
+                    "task": req.task_id,
+                    "direction": req.direction,
+                    "status": "accepted",
+                    "from_rev": req.rev,
+                    "result_rev": next_rev,
+                    "mix_version": mix_version,
+                    "reason": cand.reason,
+                }
+                if self.layout_mode == "countdown":
+                    # Preserve the overlap check after later edits replace this row.
+                    entry["new"] = {k: updated[k] for k in ("numbers", "target")}
+                self._record_ledger(entry)
                 outcomes.append(
                     RewriteOutcome(
                         req.signal.signal_id,
@@ -1137,7 +1164,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     ap.add_argument(
         "--dry",
         action="store_true",
-        help="Evaluate candidates without mutating live mix",
+        help="Preview pending signals without invoking the CLI author or publishing edits",
     )
     ap.add_argument(
         "--limit", type=int, default=None, help="Maximum signals to process per round"

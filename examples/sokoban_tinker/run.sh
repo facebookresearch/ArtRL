@@ -40,6 +40,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n ${TINKER_API_KEY:-} ]] || { echo "set TINKER_API_KEY" >&2; exit 2; }
+command -v codex >/dev/null || { echo "Missing author CLI: codex" >&2; exit 2; }
 OUT=${OUT:-exp/sokoban-$MODE}
 
 # The board sets of the README's results; boards.py is deterministic given the seed.

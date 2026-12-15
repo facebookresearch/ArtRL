@@ -178,6 +178,68 @@ def test_prepare_dry_run_author_and_report_end_to_end(
     assert "exp-swe" in txt and "1/0" in txt
 
 
+def test_swe_signal_records_actual_finishes(tmp_path: Path) -> None:
+    pool = prepare.write_root(tmp_path / "exp", [{"task_id": "t", "prompt": "p"}], [])
+    row = pool.sample(1)[0]
+    reasons = ["hit_time_budget", "hit_max_turns", "format_error", "submit", "error"]
+    group = train.GroupResult(
+        row,
+        7,
+        [
+            train.EpisodeResult(
+                i, 0.0, reason, 0, 0, [], [], infra_failed=reason == "error"
+            )
+            for i, reason in enumerate(reasons)
+        ],
+    )
+    signal = group.report_signal(pool)
+    assert signal is not None
+    payload = json.loads(signal.read_text())
+    assert (payload["direction"], payload["total"]) == ("easier", 4)
+    headers = [
+        json.loads((pool.run.path / path).read_text().splitlines()[0])
+        for path in payload["attempts"]
+    ]
+    assert [h["finish_reason"] for h in headers] == reasons
+    assert [h["submitted"] for h in headers] == [False, False, False, True, False]
+    assert headers[-1]["infra_failed"] and headers[-1]["status"] == "error"
+
+
+@pytest.mark.parametrize("reward", [0.0, 1.0])
+def test_swe_one_valid_attempt_never_signals(tmp_path: Path, reward: float) -> None:
+    pool = prepare.write_root(tmp_path / "exp", [{"task_id": "t", "prompt": "p"}], [])
+    group = train.GroupResult(
+        pool.sample(1)[0],
+        2,
+        [
+            train.EpisodeResult(0, reward, "submit", 1, 0, [], []),
+            train.EpisodeResult(1, 0.0, "error", 0, 0, [], [], infra_failed=True),
+        ],
+    )
+    assert group.kind == "unscored"
+    assert group.report_signal(pool) is None
+    assert not pool.run.signal_files()
+
+
+def test_sdk_finish_reasons_optional_and_aligned(tmp_path: Path) -> None:
+    pool = prepare.write_root(tmp_path / "exp", [{"task_id": "t", "prompt": "p"}], [])
+    row = pool.sample(1)[0]
+    with pytest.raises(ValueError, match="finish_reasons"):
+        pool.report(row, rewards=[0, 0], finish_reasons=["submit"])
+    signal = pool.report(
+        row, rewards=[1, 0], traces=[[], []], infra_failed=[False, True]
+    )
+    assert signal is not None
+    headers = [
+        json.loads((pool.run.path / path).read_text().splitlines()[0])
+        for path in json.loads(signal.read_text())["attempts"]
+    ]
+    assert [(h["finish_reason"], h["submitted"]) for h in headers] == [
+        ("submit", True),
+        ("error", False),
+    ]
+
+
 def test_training_samples_from_traces_prefix_packing_and_infra_filter() -> None:
     t0 = TurnTrace(1, [1, 2], [3, 4], [-0.1, -0.2], "ok", 5, "end_turn")
     t1 = TurnTrace(2, [1, 2, 3, 4, 5], [6, 7], [-0.3, -0.4], "done", 0, "end_turn")

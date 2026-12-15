@@ -178,7 +178,7 @@ Uses **Tinker's `$0` free tier** (`Inkling-2-Mini:free`) for RL and [Daytona](ht
 ```bash
 pip install open-daytona && open-daytona up   # or export DAYTONA_API_KEY / DAYTONA_API_URL
 export TINKER_API_KEY=...
-python3 -m examples.swe_tinker_free.prepare roots exp/swe-artrl --train 48 --eval 16
+python3 -m examples.swe_tinker_free.prepare exp/swe-artrl --train 48 --eval 16
 examples/swe_tinker_free/run.sh --base exp/swe-artrl --steps 20 --groups 4 --k 4
 ```
 
@@ -284,9 +284,9 @@ uv sync --project tmax/runbook
 art-rl prepare-tb2 --out "$HOME/tb2_1_eval.jsonl"
 
 # Dry-run the Qwen3.5-9B paper recipe (drop --dry-run to launch)
-MODEL="/path/to/Qwen3.5-9B" bash tmax/runbook/repro_9b.sh \
+bash tmax/runbook/repro_9b.sh \
   --root "$HOME/exp/qwen35-9b" --venv "$HOME/venv" \
-  --model "$MODEL" --ckpt-root "$HOME/ckpt" --dry-run
+  --model "/path/to/Qwen3.5-9B" --ckpt-root "$HOME/ckpt" --dry-run
 ```
 
 For multi-node **9B**, MoE (**35B-A3B**, **122B-A10B**), and seed guides, see the [documentation hub](docs/README.md) ([`REPRO_9B.md`](tmax/runbook/REPRO_9B.md), [`REPRO_MOE.md`](tmax/runbook/REPRO_MOE.md), [`EVOLVE_QUICKSTART.md`](tmax/EVOLVE_QUICKSTART.md)).

@@ -43,6 +43,45 @@ def scores(root: Path, name: str, step: int) -> dict:
     return results
 
 
+def rewrite_keys(root: Path) -> set:
+    """Include every accepted revision, even after another edit replaces it."""
+    seen = set()
+    missing = set()
+    with (root / "author/ledger.jsonl").open() as stream:
+        for row in map(json.loads, stream):
+            if row.get("status", row.get("verdict")) != "accepted":
+                continue
+            if "new" in row:
+                seen.add(key(row["new"]))
+            else:
+                missing.add((row["task"], row["result_rev"]))
+
+    # Older status-only ledgers omit the problem. A superseded revision
+    # produced a training signal before it was replaced in the live pool.
+    if not missing:
+        return seen
+    recovered = {}
+    for path in (root / "mix/live.jsonl", root / "signals.jsonl"):
+        if not path.is_file():
+            continue
+        with path.open() as stream:
+            for row in map(json.loads, stream):
+                revision = (row["label"], row["rev"])
+                if revision in missing:
+                    problem = key(row)
+                    if recovered.setdefault(revision, problem) != problem:
+                        raise ValueError(
+                            f"Conflicting problems for revision {revision}"
+                        )
+    unknown = missing - recovered.keys()
+    if unknown:
+        raise ValueError(
+            f"Cannot check evaluation overlap for revisions {sorted(unknown)}"
+        )
+    seen.update(recovered.values())
+    return seen
+
+
 def compare(fixed: Path, art: Path, step: int = 80, groups: int = 16) -> None:
     seed = (fixed / "mix/seed.jsonl").read_bytes()
     if (
@@ -61,11 +100,7 @@ def compare(fixed: Path, art: Path, step: int = 80, groups: int = 16) -> None:
             raise ValueError(
                 f"Check training progress and rewrite use at {root}: {trained}"
             )
-    ledger = art / "author/ledger.jsonl"
-    with ledger.open() as stream:
-        for row in map(json.loads, stream):
-            if row["verdict"] == "accepted":
-                seen.add(key(row["new"]))
+    seen.update(rewrite_keys(art))
     for name in sorted(p.stem for p in (fixed / "eval").glob("*.jsonl")):
         a, b = scores(fixed, name, step), scores(art, name, step)
         if a.keys() != b.keys() or seen.intersection(a):

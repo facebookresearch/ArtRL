@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from evolve.rewrite_pipeline import (
+    AuthorCLIError,
     invoke_cli_author,
     parse_json_payload,
     PromptOverride,
@@ -298,37 +299,35 @@ class Author:
             if self.prompt_override is not None
             else {}
         )
-        cands, meta = cli_author(
-            self.args.author,
-            items,
-            session_dir,
-            self.args.model,
-            self.args.timeout,
-            self.args.cli,
-            **kwargs,
-        )
-        if self.args.model and meta.get("returncode"):
-            # The pinned model may have been retired: if the CLI's default
-            # model answers instead, keep using the default from now on.
-            retry, retry_meta = cli_author(
+
+        def call(model):
+            cands, meta = cli_author(
                 self.args.author,
                 items,
                 session_dir,
-                None,
+                model,
                 self.args.timeout,
                 self.args.cli,
                 **kwargs,
             )
-            if retry_meta.get("returncode") == 0:
-                print(
-                    f"[author] WARNING: --model {self.args.model} failed and the "
-                    "CLI default model worked; using the default from now on",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                self.args.model = None
-                cands, meta = retry, retry_meta
-        return cands, meta
+            if meta.get("returncode"):
+                raise AuthorCLIError(f"Author failed. See {session_dir}")
+            return cands, meta
+
+        model = self.args.model
+        try:
+            return call(model)
+        except AuthorCLIError:
+            if not model:
+                raise
+            result = call(None)
+            print(
+                f"[author] WARNING: --model {model} failed. Using the CLI default.",
+                file=sys.stderr,
+                flush=True,
+            )
+            self.args.model = None
+            return result
 
     def run_batch(self, items: list[dict]) -> list[tuple[dict, dict, str]]:
         b = self.state["batches"] = self.state["batches"] + 1

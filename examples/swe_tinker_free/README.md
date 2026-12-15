@@ -7,7 +7,7 @@ Runs online ArtRL group training on real repository software engineering tasks f
 - Python `3.12+` and `uv pip install -e ".[all]"` (or `".[swe,evolve]"`)
 - `TINKER_API_KEY` exported for `$0` free-tier cloud sampling and LoRA updates (`Inkling-2-Mini:free`)
 - [Daytona](https://www.daytona.io/) sandboxes via `DAYTONA_API_KEY` and `DAYTONA_API_URL`, or locally on your machine using our Daytona-compatible [`open-daytona`](https://github.com/andylizf/open-daytona) runner (`pip install open-daytona && open-daytona up`, no Docker or root needed on Linux; auto-detected by `run.sh`)
-- Coding-agent CLI credentials (`claude` or `codex`, matching `--author`) for live Improver rewrites in `author.py`
+- Sign in to Claude Code for the default Improver, or run `codex login` and pass `--author codex` to `run.sh`. If the CLI fails, the launcher stops the trainer.
 
 ## Quick Start
 
@@ -15,7 +15,7 @@ Verify imports, offline sample loading, centered advantages, and DPPO datum cons
 
 ```bash
 art-rl test examples
-python3 -m examples.swe_tinker_free.prepare roots exp/swe-smoke --train 4 --eval 2 --tasks-dir /path/to/SWE-bench_Pro-os/v2/tasks
+python3 -m examples.swe_tinker_free.prepare exp/swe-smoke --train 4 --eval 2 --tasks-dir /path/to/SWE-bench_Pro-os/v2/tasks
 python3 -m examples.swe_tinker_free.train --base exp/swe-smoke --dry-run
 examples/swe_tinker_free/run.sh --dry-run
 ```
@@ -24,7 +24,7 @@ Run an end-to-end training and task-evolution loop:
 
 ```bash
 # 1. Materialize train/held-out roots (sparse-clones scaleapi/SWE-bench_Pro-os@v2.0.0 if --tasks-dir is omitted)
-python3 -m examples.swe_tinker_free.prepare roots exp/swe-artrl --train 48 --eval 16
+python3 -m examples.swe_tinker_free.prepare exp/swe-artrl --train 48 --eval 16
 
 # 2. Launch 4-step smoke run or full run (trainer + async author + summary report)
 examples/swe_tinker_free/run.sh --smoke --base exp/swe-artrl

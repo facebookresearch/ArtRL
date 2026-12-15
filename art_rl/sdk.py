@@ -346,6 +346,7 @@ class ArtRL:
         agent: str = "custom",
         infra_failed: Sequence[bool] | None = None,
         statuses: Sequence[str] | None = None,
+        finish_reasons: Sequence[str] | None = None,
     ) -> Path | None:
         """Report a rollout group's rewards (and optional traces) for one task.
 
@@ -364,6 +365,9 @@ class ArtRL:
             agent: Harness/agent name stamped on rollout record headers.
             infra_failed: Optional per-attempt boolean flags excluding crashed attempts.
             statuses: Optional per-attempt status strings (e.g. ``"completed"``, ``"error"``).
+            finish_reasons: Per-attempt termination reasons for recorded traces.
+                Only ``"submit"`` on a non-failed attempt marks it as submitted.
+                If omitted, all non-failed attempts default to ``"submit"`` as before.
 
         Returns:
             Path to the written signal JSON, or ``None`` if the group is mixed or unscored.
@@ -381,6 +385,10 @@ class ArtRL:
         if statuses is not None and len(statuses) != len(rewards):
             raise ValueError(
                 f"len(statuses) ({len(statuses)}) must equal len(rewards) ({len(rewards)})"
+            )
+        if finish_reasons is not None and len(finish_reasons) != len(rewards):
+            raise ValueError(
+                f"len(finish_reasons) ({len(finish_reasons)}) must equal len(rewards) ({len(rewards)})"
             )
         task_id, rev, version = _task_id_and_rev(task)
         failed_flags = [
@@ -426,6 +434,11 @@ class ArtRL:
                     if statuses is not None
                     else ("error" if failed else "completed")
                 )
+                reason = (
+                    finish_reasons[idx]
+                    if finish_reasons is not None
+                    else ("error" if failed else "submit")
+                )
                 header = {
                     "task": task_id,
                     "rev": rev,
@@ -435,8 +448,8 @@ class ArtRL:
                     "rollout": idx,
                     "reward": float(reward),
                     "status": status,
-                    "finish_reason": "error" if failed else "submit",
-                    "submitted": not failed,
+                    "finish_reason": reason,
+                    "submitted": not failed and reason == "submit",
                     "format_errors": 0,
                     "infra_failed": failed,
                     "error": "infra_failed" if failed else "",

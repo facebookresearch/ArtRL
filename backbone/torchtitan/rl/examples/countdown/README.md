@@ -31,8 +31,8 @@ export CD_MODEL="$(hf download Qwen/Qwen3-0.6B --revision c1899de289a04d12100db3
 You can point `CD_MODEL` at an existing local checkpoint instead. For ArtRL,
 install the Codex CLI, run `codex login` and verify `codex login status`.
 The reported numbers use CLI 0.177.4 (`npm install -g @openai/codex@0.177.4`)
-with model `gpt-6.3-astra`, which `demo.sh` pins. If that model is retired, the
-Improver falls back to the CLI default; it runs, but results may differ from ours.
+with model `gpt-6.3-astra`. The demo uses the CLI default model. Set
+`AUTHOR_MODEL` to choose a model available to your account.
 Without Codex, `demo.sh` uses Claude Code, which also may differ. The Improver
 sends tasks and sampled answers to Codex in an ephemeral, read-only session per
 batch. Usage limits or charges may apply. The CLI does not report dollar cost

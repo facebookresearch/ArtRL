@@ -116,3 +116,52 @@ def test_invoke_cli_author_claude_disables_tools(tmp_path: Path, monkeypatch) ->
     idx = cmd.index("--tools")
     assert cmd[idx + 1] == ""
     assert "new" in text
+
+
+def test_cli_failure_keeps_signal_for_retry(tmp_path, monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from art_rl import ArtRL
+    from evolve import rewrite_pipeline as rp
+
+    pool = ArtRL.open(tmp_path, seed_tasks=[{"label": "t1", "prompt": "Solve"}])
+    pool.report(pool.tasks[0], rewards=[0.0, 0.0])
+    pipeline = rp.RewritePipeline(tmp_path)
+    calls = []
+    for key in ("DAYTONA_API_KEY", "TINKER_API_KEY", "WANDB_API_KEY"):
+        monkeypatch.setenv(key, "unused")
+
+    def fail(cmd, **kwargs):
+        calls.append(cmd)
+        assert "--ignore-user-config" in cmd and "read-only" in cmd
+        assert 'cli_auth_credentials_store="auto"' in cmd and "--model" not in cmd
+        assert (
+            not {"DAYTONA_API_KEY", "TINKER_API_KEY", "WANDB_API_KEY"}
+            & kwargs["env"].keys()
+        )
+        return subprocess.CompletedProcess(cmd, 1, "", "login failed")
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    assert pipeline.step("codex", dry=True)[0].status == "dry"
+    assert not calls
+    with pytest.raises(rp.AuthorCLIError, match="codex.*status 1"):
+        pipeline.step("codex")
+    assert len(calls) == 1 and len(pipeline.discover_signals()) == 1
+    assert not pipeline.ledger_path.exists()
+
+
+def test_claude_error_envelope_is_a_failure(tmp_path, monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from evolve import rewrite_pipeline as rp
+
+    def fail(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, '{"is_error":true}', "")
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(rp.AuthorCLIError, match="claude"):
+        rp.invoke_cli_author("claude", "test", tmp_path)

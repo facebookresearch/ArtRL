@@ -23,8 +23,9 @@ bash examples/sokoban_tinker/run.sh           # the full comparison (60 steps)
 python -m examples.sokoban_tinker.report exp/sokoban-mini/fixed exp/sokoban-mini/artrl --paired
 ```
 
-`run.sh` builds the boards and starts both arms in the background. Logs are in
-`exp/sokoban-mini/<arm>/train.log`.
+`run.sh` builds the boards and starts both arms in the background. The author uses the Codex CLI default model unless you set `AUTHOR_MODEL`.
+If the author fails, the corresponding trainer stops. Check
+`exp/sokoban-mini/<arm>/train.log` and `exp/sokoban-mini/artrl/author.log`.
 
 **If the free tier stalls.** The free tier limits how many training clients can run at once, and
 `run.sh` runs two arms side by side. When that limit is hit, the log shows `Training ... is

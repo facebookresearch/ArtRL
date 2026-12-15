@@ -738,6 +738,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Path to custom prompt override file",
     )
+    ap.add_argument("--run-name", default="swe-inkling")
     ap.add_argument("--interval", type=float, default=5.0)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry", action="store_true")
@@ -765,7 +766,7 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.limit,
         max_rewrites=args.max_rewrites,
         parallel=args.parallel,
-        stop_file=base / "trainer" / "DONE",
+        stop_file=base / "runs" / args.run_name / "trainer" / "DONE",
     )
     accepted = sum(1 for o in outcomes if o.status == "accepted")
     print(f"[swe-author] processed={len(outcomes)} accepted={accepted}")

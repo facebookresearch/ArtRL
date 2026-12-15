@@ -14,7 +14,7 @@ import random
 
 import pytest
 
-from backbone.torchtitan.rl.examples.countdown import author, prepare, report
+from backbone.torchtitan.rl.examples.countdown import author, compare, prepare, report
 from backbone.torchtitan.rl.examples.countdown.task import (
     check_expression,
     count_solutions,
@@ -139,6 +139,44 @@ def test_rule_author_publishes_new_version(root):
     changed = [r for r in new if r["rev"] == 1]
     assert len(changed) == state["accepted"]
     assert all(solvable(r["numbers"], r["target"]) for r in changed)
+
+    assert compare.rewrite_keys(root) == {compare.key(r) for r in changed}
+
+
+def test_compare_checks_superseded_rewrites(root, monkeypatch):
+    fixed = root.parent / "fixed"
+    first = json.loads((root / "eval/val4.jsonl").read_text().splitlines()[0])
+    rows = list(map(json.loads, (root / "mix/seed.jsonl").read_text().splitlines()))
+    prepare.write_root(fixed, rows, {"val4": [first]})
+    label = rows[0]["label"]
+    old = dict(first, label=label, rev=1)
+    live = dict(rows[0], rev=2, target=123)
+    (root / "mix/live.jsonl").write_text(json.dumps(live) + "\n")
+    ledger = root / "author/ledger.jsonl"
+    ledger.parent.mkdir(exist_ok=True)
+    entries = [
+        {"verdict": "accepted", "new": rows[1]},
+        {"status": "rejected"},
+        {"status": "superseded"},
+        {"status": "accepted", "task": label, "result_rev": 1},
+        {"status": "accepted", "task": label, "result_rev": 2},
+    ]
+    ledger.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    with pytest.raises(ValueError, match="Cannot check evaluation overlap"):
+        compare.rewrite_keys(root)
+    (root / "signals.jsonl").write_text(json.dumps(old) + "\n")
+    assert compare.rewrite_keys(root) == {compare.key(r) for r in (old, live, rows[1])}
+    with (root / "signals.jsonl").open("a") as stream:
+        stream.write(json.dumps(dict(old, target=old["target"] + 1)) + "\n")
+    with pytest.raises(ValueError, match="Conflicting"):
+        compare.rewrite_keys(root)
+    (root / "signals.jsonl").write_text(json.dumps(old) + "\n")
+    monkeypatch.setattr(
+        compare, "trained_groups", lambda _: {"total": 1, "rewritten": 1}
+    )
+    monkeypatch.setattr(compare, "scores", lambda *_: {compare.key(first): 1})
+    with pytest.raises(ValueError, match="overlap"):
+        compare.compare(fixed, root, step=1, groups=1)
 
 
 @pytest.mark.parametrize("backend", ["codex", "claude"])

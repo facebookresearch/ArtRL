@@ -88,6 +88,20 @@ class GroupResult:
             return "all_failed"
         return "mixed"
 
+    def report_signal(self, pool: ArtRL) -> Path | None:
+        """Keep the trainer and the Improver on the same scoring threshold."""
+        if self.kind == "unscored":
+            return None
+        return pool.report(
+            self.row,
+            rewards=self.rewards,
+            traces=[ep.formatted_trace for ep in self.episodes],
+            group=self.group,
+            agent="miniswe",
+            infra_failed=self.infra_failed_flags,
+            finish_reasons=[ep.finish_reason for ep in self.episodes],
+        )
+
 
 def training_samples_from_traces(
     groups: list[GroupResult],
@@ -512,15 +526,7 @@ async def run_training(args: argparse.Namespace) -> None:
             round_groups.extend(groups)
 
             for g in groups:
-                sig = pool.report(
-                    g.row,
-                    rewards=g.rewards,
-                    traces=[ep.formatted_trace for ep in g.episodes],
-                    group=g.group,
-                    agent="miniswe",
-                    infra_failed=g.infra_failed_flags,
-                )
-                if sig is not None:
+                if g.report_signal(pool) is not None:
                     signals_emitted += 1
                 if g.kind == "mixed":
                     mixed_buffer.append(g)
