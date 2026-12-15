@@ -1,11 +1,9 @@
-<p align="center">
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/artrl-logo-dark.svg">
-    <img src="assets/artrl-logo.svg" alt="ArtRL" width="340">
-  </picture>
-</p>
-
-<h1 align="center">ArtRL: <ins>A</ins>daptively <ins>R</ins>ewriting <ins>T</ins>asks Online for Agentic <ins>RL</ins></h1>
+    <img src="assets/artrl-logo.svg" alt="ArtRL" height="56" align="center">
+  </picture>: <ins>A</ins>daptively <ins>R</ins>ewriting <ins>T</ins>asks Online for Agentic <ins>RL</ins>
+</h1>
 
 <p align="center">
   <a href="https://yichuan-w.github.io/">Yichuan Wang</a><sup>1,2,*</sup>,
@@ -33,10 +31,15 @@
 </p>
 
 <p align="center">
-  <a href="https://arxiv.org/pdf/2612.21970"><b>Paper</b></a> &nbsp;&middot;&nbsp;
-  <a href="https://artrl.ai/"><b>ArtRL.ai</b></a> &nbsp;&middot;&nbsp;
-  <a href="#quick-start"><b>Quick Start</b></a> &nbsp;&middot;&nbsp;
-  <a href="#citation"><b>Citation</b></a>
+  <a href="#results">Results</a> &nbsp;&middot;&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;&middot;&nbsp;
+  <a href="#reproduce-our-paper">Reproduce Paper</a> &nbsp;&middot;&nbsp;
+  <a href="#citation">Citation</a> &nbsp;&middot;&nbsp;
+  <a href="https://arxiv.org/pdf/2612.21970">arXiv</a>
+</p>
+
+<p align="center">
+  <a href="https://artrl.ai/"><b>&#127760; Explore ArtRL.ai: interactive figures, real rewritten tasks and rollout traces &rarr;</b></a>
 </p>
 
 ---
