@@ -114,40 +114,6 @@ art-rl evolve --root ./exp   # add `--once --dry --limit 1` for an offline dry-r
 
 ### 2. Runnable Examples
 
-#### 💻 &nbsp;SWE-bench Pro (Free: Tinker + Daytona)
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/task_swe-dark.svg">
-    <img src="assets/task_swe.svg" alt="SWE-bench Pro task diagram: GitHub issue and codebase solved by a Daytona sandbox agent and verified by hidden repo tests" width="100%">
-  </picture>
-</p>
-
-Uses **Tinker's `$0` free tier** (`Inkling-2-Mini:free`) for RL and [Daytona](https://www.daytona.io/) sandboxes (hosted Daytona, or locally on your own machine via our Daytona-compatible [`open-daytona`](https://github.com/andylizf/open-daytona) server), lifting held-out solve rate from **34.38%** to **46.88%** while Fixed drops to **31.25%** (-6.25 pp) at step 20 ([guide](examples/swe_tinker_free/README.md)):
-
-```bash
-pip install open-daytona && open-daytona up   # or export DAYTONA_API_KEY / DAYTONA_API_URL
-export TINKER_API_KEY=...
-python3 -m examples.swe_tinker_free.prepare roots exp/swe-artrl --train 48 --eval 16
-examples/swe_tinker_free/run.sh --base exp/swe-artrl --steps 20 --groups 4 --k 4
-```
-
-<details>
-<summary>20-step training curves (46.88% vs. 31.25% Fixed)</summary>
-
-<br>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/swe_results-dark.svg">
-    <img src="assets/swe_results.svg" alt="SWE-bench Pro 20-step held-out solve rate and training comparison, Fixed-task RL vs ART-RL" width="100%">
-  </picture>
-</p>
-
-</details>
-
----
-
 #### 📦 &nbsp;Sokoban (Free: Tinker, No Sandbox)
 
 <p align="center">
@@ -195,6 +161,40 @@ Trains Qwen3-0.6B online with TorchTitan, reaching **16.4%** vs. **7.2%** (**2.3
 CD_MODEL=/path/to/Qwen3-0.6B RL_GPUS=0,0 ART_GPUS=1,1 \
   backbone/torchtitan/rl/examples/countdown/demo.sh "$HOME/experiments/countdown-demo"
 ```
+
+---
+
+#### 💻 &nbsp;SWE-bench Pro (Free: Tinker + Daytona)
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/task_swe-dark.svg">
+    <img src="assets/task_swe.svg" alt="SWE-bench Pro task diagram: GitHub issue and codebase solved by a Daytona sandbox agent and verified by hidden repo tests" width="100%">
+  </picture>
+</p>
+
+Uses **Tinker's `$0` free tier** (`Inkling-2-Mini:free`) for RL and [Daytona](https://www.daytona.io/) sandboxes (hosted Daytona, or locally on your own machine via our Daytona-compatible [`open-daytona`](https://github.com/andylizf/open-daytona) server), lifting held-out solve rate from **34.38%** to **46.88%** while Fixed drops to **31.25%** (-6.25 pp) at step 20 ([guide](examples/swe_tinker_free/README.md)):
+
+```bash
+pip install open-daytona && open-daytona up   # or export DAYTONA_API_KEY / DAYTONA_API_URL
+export TINKER_API_KEY=...
+python3 -m examples.swe_tinker_free.prepare roots exp/swe-artrl --train 48 --eval 16
+examples/swe_tinker_free/run.sh --base exp/swe-artrl --steps 20 --groups 4 --k 4
+```
+
+<details>
+<summary>20-step training curves (46.88% vs. 31.25% Fixed)</summary>
+
+<br>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/swe_results-dark.svg">
+    <img src="assets/swe_results.svg" alt="SWE-bench Pro 20-step held-out solve rate and training comparison, Fixed-task RL vs ART-RL" width="100%">
+  </picture>
+</p>
+
+</details>
 
 <a id="layout"></a>
 
