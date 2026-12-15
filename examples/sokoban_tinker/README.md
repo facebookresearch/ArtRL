@@ -23,6 +23,13 @@ python -m examples.sokoban_tinker.report exp/sokoban-mini/fixed exp/sokoban-mini
 `run.sh` builds the boards and starts both arms in the background. Logs are in
 `exp/sokoban-mini/<arm>/train.log`.
 
+**If the free tier stalls.** The free tier limits how many training clients can run at once, and
+`run.sh` runs two arms side by side. When that limit is hit, the log shows `Training ... is
+paused. Reason: concurrent training clients rate limit hit.` and a step that normally takes about
+two minutes can take 20 to 45 minutes. The run still finishes, only slower. If you cannot wait,
+use the paid endpoint of the same model: `bash examples/sokoban_tinker/run.sh -- --model mini`
+(billed).
+
 **Base model playground.** `bash examples/sokoban_tinker/run.sh --base` runs the same
 comparison on Inkling 2 Mini Base. The base model has no free tier, so this one is billed.
 
