@@ -14,6 +14,7 @@ from pathlib import Path
 
 ACTION_PATH = "solution/gpt6_actions.json"
 SHELL_PATH = "solution/solve.sh"
+REPLAY_TRIALS = 3
 
 
 def solution_path(package: Path) -> str:

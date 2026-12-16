@@ -104,7 +104,7 @@ uv pip install --python "$TRL_VENV/bin/python" \
     --index-strategy unsafe-best-match \
     --extra-index-url https://download.pytorch.org/whl/nightly/cu130
 
-# 3. Prepare the model and seed mix from the pinned snapshot.
+# 3. Prepare the model and seed mix. Follow preparation/README.md first.
 # Keep the prepared directory in place because the experiment links its sources.
 hf download Qwen/Qwen3.5-9B --local-dir "$TRL_MODEL"
 PREPARED_DIR=$("$TRL_VENV/bin/python" "$TRL_TT/evolve/preprocessing.py" build \

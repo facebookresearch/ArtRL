@@ -375,26 +375,28 @@ def test_safeguard_blocked_reaches_the_row_only_when_true(tmp_path, monkeypatch)
     assert "safeguard_blocked" not in rows["task_b"]
 
 
-def test_default_config_uses_one_pinned_pair():
-    cfg_path = EVOLUTION / "seeds.json"
-    raw = cfg_path.read_text()
-    cfg = json.loads(raw)
-    preprocessing.check_config(cfg)
-    assert len(cfg["sources"]) == 1
-    src = cfg["sources"][0]
-    assert src["name"] == "calibforge-partial"
-    assert src["repo"] == "ArtRL/calibforge-partial"
-    assert src["metadata"] == "data/tasks.parquet"
-    assert src["archives"] == ["data/tasks.tar"]
-    assert not src.get("skip_unpackable")
+def test_default_config_uses_local_pair():
+    config = json.loads((EVOLUTION / "seeds.json").read_text())
+    preprocessing.check_config(config)
+    (source,) = config["sources"]
+    assert source["local_dir"] == "../data/calibforge"
+    assert source["metadata"] == "data/tasks.parquet"
+    assert source["archives"] == ["data/tasks.tar"]
+    assert "repo" not in source
+    source["repo"] = "example/tasks"
+    with pytest.raises(ValueError):
+        preprocessing.check_config(config)
 
 
-def test_default_seed_refuses_incomplete_snapshot_without_external_download(
-    monkeypatch,
-):
+def test_incomplete_remote_snapshot_fails_before_downloading(monkeypatch):
     from types import SimpleNamespace
 
-    source = json.loads((EVOLUTION / "seeds.json").read_text())["sources"][0]
+    source = {
+        "repo": "example/tasks",
+        "revision": "a" * 40,
+        "metadata": "data/tasks.parquet",
+        "archives": ["data/tasks.tar"],
+    }
     calls = []
 
     def dataset_info(repo, *, revision, files_metadata):
@@ -414,7 +416,7 @@ def test_default_seed_refuses_incomplete_snapshot_without_external_download(
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
     with pytest.raises(ValueError, match=r"lacks required files.*data/tasks\.tar"):
         preprocessing.fetch_source(source, None, False)
-    assert calls == [("ArtRL/calibforge-partial", source["revision"])]
+    assert calls == [(source["repo"], source["revision"])]
 
 
 def test_prepared_mix_initializes_root(tmp_path, monkeypatch):

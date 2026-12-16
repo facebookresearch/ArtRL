@@ -17,7 +17,7 @@ columns differ.
 ## 1. Seed corpora and Harbor layout
 
 The [preprocessing guide](../evolve/PREPROCESSING.md) explains how to use
-the pinned snapshot in `evolve/seeds.json` or a compatible snapshot of your own.
+the [local CalibForge output](../preparation/README.md) or an existing mix.
 
 Any Harbor-format seed corpus (general terminal task suites, RTS-style
 synthesized corpora, or Python repository bug-fix suites such as SWE-Smith and
@@ -165,7 +165,7 @@ higher-value families.
 
 ### Short path for a prepared mix
 
-Run from a clean checkout with read access to the configured snapshot.
+Run from a clean checkout after generating the local snapshot.
 
 ```bash
 python evolve/preprocessing.py build --config evolve/seeds.json --out ./data/prepared

@@ -127,8 +127,8 @@ PY="$TRL_VENV/bin/python"
 bash "$TRL_TT/tmax/runbook/start.sh" /absolute/path/run.env --dry-run
 ```
 
-The [default snapshot](../../evolve/PREPROCESSING.md) can be read anonymously.
-The standalone reaudit preparer resolves a Hub revision once and also accepts
+Generate the [default snapshot](../../preparation/README.md) locally before launching.
+The standalone reaudit preparer can use `ART_RL_SEED_HF_REPO` and also accepts
 local `--parquet` and `--tar` inputs. It verifies task membership and package
 hashes before building rows.
 

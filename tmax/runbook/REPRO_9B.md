@@ -8,14 +8,11 @@ blind verifier). The exact recipe is
 prepares the data, experiment root, and run config before starting through
 [`start.sh`](start.sh).
 
-The default [configuration](../../evolve/seeds.json) pins a screened subset
-of 1,235 tasks. The default build needs no login.
-For this configuration the launcher checks a digest of the training rows
-before starting a new experiment. The comparison excludes row order and the
-two provenance fields `metadata.source` and `metadata.corpus`. It checks the
-retained rows only. It cannot establish the original sampling order or full
-training history. [Preprocessing](../../evolve/PREPROCESSING.md) separately
-verifies the files in each task package.
+The [default configuration](../../evolve/seeds.json) reads the
+[locally generated CalibForge snapshot](../../preparation/README.md).
+The number of tasks depends on the model, inputs and checks. To reuse
+an existing verified mix, pass `--prepared-dir DIR`. A pinned Hub
+configuration also works with `--seed-config FILE`.
 
 ## Prerequisites & API Keys
 
@@ -60,8 +57,7 @@ initializes the experiment root (`tmax/new_root.py`), writes
 `tmax/runbook/profiles/<--profile>.env` and `<root>-inputs/qwen35_9b.run.env`,
 and launches [`start.sh`](start.sh). Pass `--prepare-only` to stop after
 `start.sh --dry-run`, or `--prepared-dir` / `--tb21` to reuse prepared inputs.
-Use `--seed-config FILE` for a different snapshot. The reference digest applies
-only to the default configuration. The evaluation check separately
+The evaluation check separately
 recognizes the original TB2.1 file and the updated file. The updated file
 keeps the archived Debian security repository in the environments and test
 setup for `qemu-startup` and `qemu-alpine-ssh`. The other 87 rows are

@@ -13,6 +13,7 @@ What happens to one task between signal and fold is in
 
 ## 1. Prepare the seed mix
 
+First [generate the local snapshot](../preparation/README.md).
 Use [preprocessing](../evolve/PREPROCESSING.md) to build the seed mix. It
 carries the mix rows and the source package of every task, and the loop needs
 both: a task's first rewrite starts from `data/sources/<corpus>/tasks/<task>/`,
@@ -28,7 +29,7 @@ python tmax/new_root.py \
     --bin <dir holding codex and jq> --purpose "<one line>"
 ```
 
-`evolve/seeds.json` pins the snapshot used by `repro_9b.sh`. To train on a custom seed
+`evolve/seeds.json` points to the local snapshot used by `repro_9b.sh`. To train on a custom seed
 mix or subset, filter `mix.jsonl` and link every source; the loop looks a task
 up in whichever source holds it:
 

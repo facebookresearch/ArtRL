@@ -698,7 +698,7 @@ def main() -> None:
     ap.add_argument(
         "--revision",
         default=HF_REVISION,
-        help=f"{HF_REPO} ref to resolve once (default: main)",
+        help=f"{HF_REPO or 'ART_RL_SEED_HF_REPO'} ref to resolve once (default: main)",
     )
     ap.add_argument(
         "--token-file",

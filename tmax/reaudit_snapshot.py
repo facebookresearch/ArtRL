@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
-HF_REPO = os.environ.get("ART_RL_SEED_HF_REPO", "ArtRL/calibforge-partial")
+HF_REPO = os.environ.get("ART_RL_SEED_HF_REPO", "")
 HF_PARQUET = "splits/reaudit.parquet"
 HF_TAR = "data/tasks-reaudit-00000.tar"
 HF_PEAKS = "splits/reaudit_full.parquet"
@@ -97,6 +97,8 @@ def fetch_snapshot(*, revision: str, token: str | None, cache_dir: str | None) -
     constants. Non-LFS files still get a recorded SHA256; package validation is
     performed by the preparer independently of these transport checks.
     """
+    if not HF_REPO:
+        raise RefuseError("set ART_RL_SEED_HF_REPO or pass --parquet and --tar")
     from huggingface_hub import hf_hub_download, HfApi
 
     info = HfApi(token=token).dataset_info(

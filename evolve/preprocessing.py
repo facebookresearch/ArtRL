@@ -5,7 +5,7 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Prepare and verify training mixes from fixed upstream commits."""
+"""Prepare and verify training mixes from local snapshots or fixed upstream commits."""
 
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pack_to_dataset as pack
-from recorded_solution import ACTION_PATH, parse_actions, SHELL_PATH
+from recorded_solution import ACTION_PATH, parse_actions, REPLAY_TRIALS, SHELL_PATH
 
 
 def encoded(value):
@@ -87,7 +88,22 @@ def check_config(config):
             "archives",
             "count",
         }
+        local = "local_dir" in source
+        if local:
+            required = required - {"repo", "revision"} | {"local_dir"}
+            if (
+                not isinstance(source["local_dir"], str)
+                or not source["local_dir"]
+                or source.get("adapter") != "tmax_reaudit"
+                or source.get("metadata") != "data/tasks.parquet"
+                or source.get("archives") != ["data/tasks.tar"]
+            ):
+                raise ValueError(
+                    "local_dir requires a paired data/tasks.parquet and data/tasks.tar"
+                )
         optional = {"skip_unsolved", "skip_unpackable", "exclude"}
+        if local:
+            optional = {"exclude"}
         if not required <= set(source) <= required | optional:
             raise ValueError(
                 f"source keys must be {sorted(required)}, optionally {sorted(optional)}"
@@ -103,7 +119,7 @@ def check_config(config):
         if not re.fullmatch(r"[a-z0-9_-]+", source["name"]) or source["name"] in names:
             raise ValueError("source names must be unique path components")
         names.add(source["name"])
-        if not re.fullmatch(r"[0-9a-f]{40}", source["revision"]):
+        if not local and not re.fullmatch(r"[0-9a-f]{40}", source["revision"]):
             raise ValueError(
                 "upstream revision must be a full commit SHA, not a branch"
             )
@@ -117,6 +133,21 @@ def check_config(config):
                 raise ValueError("source paths must stay inside their repository")
     if not names:
         raise ValueError("at least one source is required")
+
+
+def local_snapshot(source, config_dir):
+    root = config_dir / source["local_dir"]
+    manifest = root / "snapshot.json"
+    if not manifest.is_file():
+        raise ValueError(f"missing {manifest}. Run python -m preparation first")
+    hashes = json.loads(manifest.read_text())["files"]
+    files = {}
+    for name in [source["metadata"], *source["archives"]]:
+        path = root / name
+        if digest(path) != hashes[name]:
+            raise ValueError(f"local snapshot digest mismatch: {name}")
+        files[name] = {"path": path, "sha256": hashes[name]}
+    return files
 
 
 def fetch_source(source, cache, token):
@@ -258,12 +289,25 @@ def prepare_source(source, files, stage, checkpoints, log):
         # A resumed stage may contain generated solutions. Keep row checkpoints
         # separate and verify a fresh copy of the source files on every build.
         shutil.rmtree(home / "tasks")
-    for filename in source["archives"]:
-        extract(files[filename]["path"], home)
+    if "local_dir" in source:
+        from tmax.prepare_tmax_reaudit_data import verify_and_extract
+
+        verify_and_extract(files["data/tasks.tar"]["path"], metadata, home)
+        for record in metadata:
+            if record.get("replay_rewards") != [1] * REPLAY_TRIALS:
+                raise ValueError(
+                    "local snapshot lacks three passing replays. Run python -m preparation again"
+                )
+            task = home / "tasks" / record["task_id"]
+            if (task / "solution").exists() or not record.get("solution"):
+                raise ValueError("local snapshots require a row-only solution")
+    else:
+        for filename in source["archives"]:
+            extract(files[filename]["path"], home)
     actual_ids = {p.name for p in (home / "tasks").iterdir() if p.is_dir()}
     if actual_ids != set(ids):
         raise ValueError(f"{source['name']}: package and metadata membership differ")
-    if check_hashes:
+    if check_hashes and "local_dir" not in source:
         check_package_hashes(home / "tasks", metadata, id_key, source)
     if excluded:
         for tid in sorted(excluded):
@@ -352,11 +396,17 @@ def prepare_source(source, files, stage, checkpoints, log):
             md = row["metadata"]
             md.update(resources(source, record))
             md["corpus"] = source["name"]
-            md["source"] = {
-                "repo": source["repo"],
-                "revision": source["revision"],
-                "adapter": source["adapter"],
-            }
+            if "local_dir" in source:
+                md["source"] = {
+                    "adapter": source["adapter"],
+                    "snapshot_sha256": source["snapshot_sha256"],
+                }
+            else:
+                md["source"] = {
+                    "repo": source["repo"],
+                    "revision": source["revision"],
+                    "adapter": source["adapter"],
+                }
             md["resource_inputs"] = {
                 key: record.get(key)
                 for key in (
@@ -367,6 +417,11 @@ def prepare_source(source, files, stage, checkpoints, log):
                     "est_disk_mb",
                 )
             }
+            if "local_dir" in source:
+                for key in ("peak_cpu_cores", "cpu_seconds"):
+                    md["resource_inputs"][key] = record[key]
+                if record.get("resource_source"):
+                    md["resource_inputs"]["resource_source"] = record["resource_source"]
             md["rev"] = 0
             # Rewrite routing: written only when
             # true, so a split without the column builds byte-identical rows
@@ -420,7 +475,7 @@ def verify(root):
     return {**manifest, "release_sha256": bundle_id}
 
 
-def build(config, out, cache=None, token=None):
+def build(config, out, cache=None, token=None, *, config_dir=Path(".")):
     check_config(config)
     if os.environ.get("SWE_EMIT_AGENT_TIMEOUT", "0") != "0":
         raise ValueError("preprocessing requires SWE_EMIT_AGENT_TIMEOUT=0")
@@ -434,6 +489,17 @@ def build(config, out, cache=None, token=None):
         text=True,
     ).strip():
         raise ValueError("commit preparation code before building a mix")
+    # Key checkpoints by the actual pair. Never persist a host-specific path.
+    local_files = {}
+    sources = [dict(s) for s in config["sources"]]
+    for source in sources:
+        if "local_dir" in source:
+            files = local_snapshot(source, config_dir)
+            local_files[source["name"]] = files
+            hashes = {name: f["sha256"] for name, f in files.items()}
+            source["snapshot_sha256"] = hashlib.sha256(encoded(hashes)).hexdigest()
+            source["local_dir"] = "<local>"
+    config = {**config, "sources": sources}
     identity = {
         "config": config,
         "code_commit": code,
@@ -455,7 +521,9 @@ def build(config, out, cache=None, token=None):
         rows, provenance = [], []
         for source in config["sources"]:
             log(source=source["name"], status="fetch")
-            files = fetch_source(source, cache, token)
+            files = local_files.get(source["name"]) or fetch_source(
+                source, cache, token
+            )
             provenance.append(
                 {
                     **source,
@@ -471,6 +539,10 @@ def build(config, out, cache=None, token=None):
                     log,
                 )
             )
+            if "local_dir" in source and any(
+                digest(f["path"]) != f["sha256"] for f in files.values()
+            ):
+                raise ValueError("local snapshot changed during preparation")
         if not rows:
             raise ValueError("refusing to build an empty mix")
         ids = [row["metadata"]["instance_id"] for row in rows]
@@ -580,6 +652,7 @@ def fetch_bundle(repo, revision, bundle_id, out, token=None):
 
 
 def main():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--token-file", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -599,7 +672,13 @@ def main():
     token = args.token_file.read_text().strip() if args.token_file else None
     if args.command == "build":
         result = str(
-            build(json.loads(args.config.read_text()), args.out, args.cache_dir, token)
+            build(
+                json.loads(args.config.read_text()),
+                args.out,
+                args.cache_dir,
+                token,
+                config_dir=args.config.resolve().parent,
+            )
         )
     elif args.command == "publish":
         result = publish(args.prepared_dir, args.repo, token)

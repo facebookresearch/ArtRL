@@ -36,8 +36,6 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CHECKOUT=$(cd "$HERE/../.." && pwd)
 RECIPE=$HERE/recipes/qwen35_9b.env
 CONFIG_PATH=$CHECKOUT/evolve/seeds.json
-# Compare training fields independently of packaging provenance and row order.
-SCREENED_CONTENT_SHA=c62d9592fdbaa3103e3ba6a7d240491965c5f4dfdb79a39abbf67acdc5e420c3
 # The current builder keeps the archived Debian security suite on two QEMU images.
 PATCHED_TB21_SHA=68ae6da035a16109cd80ab01d5d1dc38e11ecf177b3d286e4398e39a588d6505
 PAPER_9B_TB21_SHA=40c72c14efc9043326de3ab26c23723fe44463e9378ccfd7fb8b3fcde0a693f1
@@ -154,6 +152,12 @@ if [ -n "$PREPARED_DIR" ] && [ -n "$SEED_CONFIG" ]; then
 fi
 if [ -z "$PREPARED_DIR" ]; then
     check "seed config $CONFIG_PATH" "seed config $CONFIG_PATH" test -s "$CONFIG_PATH"
+    if [ -z "$SEED_CONFIG" ]; then
+        for input in snapshot.json data/tasks.parquet data/tasks.tar; do
+            check "local seed $input" "run python -m preparation first (missing $input)" \
+                test -s "$CHECKOUT/data/calibforge/$input"
+        done
+    fi
 fi
 if [ -z "$PREPARED_DIR" ] && [ -n "$(git -C "$CHECKOUT" status --porcelain --untracked-files=no)" ]; then
     problem "a clean checkout (preprocessing.py builds the seed mix only from one), or --prepared-dir"
@@ -485,11 +489,9 @@ check_tb21() {
 }
 
 echo "== 1. seed tasks"
-BUILD_DEFAULT=0
 if [ -n "$PREPARED_DIR" ]; then
     echo "  using --prepared-dir $PREPARED_DIR"
 else
-    if [ -z "$SEED_CONFIG" ]; then BUILD_DEFAULT=1; fi
     echo "  preparing seed mix via $CONFIG_PATH (pass --prepared-dir DIR to reuse)"
     if [ "$MODE" = dry ]; then
         run "${PYENV[@]}" "$PY" "$CHECKOUT/evolve/preprocessing.py" build \
@@ -506,16 +508,6 @@ if [ "$MODE" != dry ]; then
     rows=$(wc -l < "$PREPARED_DIR/mix.jsonl")
     echo "  prepared mix $PREPARED_DIR: $rows rows"
     [ "$rows" -gt 0 ] || { echo "empty seed mix" >&2; exit 2; }
-    if [ "$BUILD_DEFAULT" = 1 ]; then
-        content_sha=$("${PYENV[@]}" "$PY" -c \
-            'import sys; from tmax.reaudit_snapshot import training_content_sha256; print(training_content_sha256(sys.argv[1]))' \
-            "$PREPARED_DIR/mix.jsonl")
-        if [ "$content_sha" != "$SCREENED_CONTENT_SHA" ]; then
-            echo "Seed content differs from the pinned reference ($content_sha). Check the inputs or use --seed-config for a custom mix." >&2
-            exit 2
-        fi
-        echo "  training rows match the pinned reference"
-    fi
 fi
 
 echo "== 2. TB2.1 eval set (89 tasks, environment patches on)"

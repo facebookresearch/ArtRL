@@ -608,6 +608,8 @@ def _snapshot_fixture(revision="a" * 40):
     }
 
 
+@patch.object(SNAPSHOT, "HF_REPO", "example/tasks")
+@patch.object(R, "HF_REPO", "example/tasks")
 def test_main_is_resolved_once_and_all_downloads_are_checked():
     snapshot = _snapshot_fixture()
     calls = []
@@ -645,6 +647,7 @@ def test_main_is_resolved_once_and_all_downloads_are_checked():
             raise AssertionError("a transport digest mismatch must refuse")
 
 
+@patch.object(SNAPSHOT, "HF_REPO", "example/tasks")
 def test_two_file_snapshot_keeps_logical_paths_online_and_offline():
     import pyarrow as pa
     import pyarrow.parquet as pq
